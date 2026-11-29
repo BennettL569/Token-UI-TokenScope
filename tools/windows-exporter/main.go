@@ -1,5 +1,5 @@
 // Command TokenScopeExport collects AI coding-tool token usage on this computer (Claude Code,
-// Claude Desktop's Cowork, Codex, OpenCode) into one TokenScope backup file that the TokenScope Mac
+// Claude Desktop's Cowork, Codex, OpenCode, Antigravity) into one TokenScope backup file that the TokenScope Mac
 // app imports from Export / Import → Import backup….
 package main
 
@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-const version = "1.0.1"
+const version = "1.0.2"
 
 type multiFlag []string
 
@@ -22,18 +22,19 @@ func (m *multiFlag) String() string     { return strings.Join(*m, ", ") }
 func (m *multiFlag) Set(v string) error { *m = append(*m, v); return nil }
 
 func main() {
-	var claudeDirs, codexDirs, openCodeDBs multiFlag
+	var claudeDirs, codexDirs, openCodeDBs, antigravityDirs multiFlag
 	out := flag.String("out", "", "output file or folder (default: next to this program)")
 	label := flag.String("label", "", `account label stored on every record (default "Windows · <computer name>")`)
 	pricingPath := flag.String("pricing", "", "pricing table: pricing.json or a TokenScope full backup (default: pricing.json next to this program)")
 	flag.Var(&claudeDirs, "claude", "extra Claude Code projects folder to read (repeatable)")
 	flag.Var(&codexDirs, "codex", "extra Codex home folder to read (repeatable)")
 	flag.Var(&openCodeDBs, "opencode", "extra OpenCode opencode.db to read (repeatable)")
-	noDefaults := flag.Bool("no-defaults", false, "read only the folders given with -claude / -codex / -opencode")
+	flag.Var(&antigravityDirs, "antigravity", "extra Antigravity folder to read: a .gemini folder, an app-data or conversations folder, or one conversation .db (repeatable)")
+	noDefaults := flag.Bool("no-defaults", false, "read only the folders given with -claude / -codex / -opencode / -antigravity")
 	noPause := flag.Bool("no-pause", false, "exit without waiting for Enter")
 	flag.Parse()
 
-	code := run(*out, *label, *pricingPath, claudeDirs, codexDirs, openCodeDBs, *noDefaults, !*noPause)
+	code := run(*out, *label, *pricingPath, claudeDirs, codexDirs, openCodeDBs, antigravityDirs, *noDefaults, !*noPause)
 	if !*noPause {
 		fmt.Print("\n按回车键退出…")
 		bufio.NewReader(os.Stdin).ReadString('\n')
@@ -41,7 +42,7 @@ func main() {
 	os.Exit(code)
 }
 
-func run(out, label, pricingPath string, claudeDirs, codexDirs, openCodeDBs []string, noDefaults, interactive bool) int {
+func run(out, label, pricingPath string, claudeDirs, codexDirs, openCodeDBs, antigravityDirs []string, noDefaults, interactive bool) int {
 	fmt.Printf("TokenScope 用量导出工具 %s\n\n", version)
 	host, _ := os.Hostname()
 	if label == "" {
@@ -64,6 +65,9 @@ func run(out, label, pricingPath string, claudeDirs, codexDirs, openCodeDBs []st
 	}
 	for _, db := range openCodeDBs {
 		locations = append(locations, Location{"OpenCode", kindOpenCode, db})
+	}
+	for _, dir := range antigravityDirs {
+		locations = append(locations, Location{"Antigravity", kindAntigravity, dir})
 	}
 	locations = dedupeLocations(locations)
 

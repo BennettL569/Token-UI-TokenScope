@@ -10,6 +10,7 @@
 - Claude 桌面端的 Cowork 会话
 - Codex：命令行、IDE 插件和桌面端（都在 %USERPROFILE%\.codex）
 - OpenCode（%USERPROFILE%\.local\share\opencode\opencode.db）
+- Antigravity：桌面端和 agy 命令行（%USERPROFILE%\.gemini\antigravity 和 %USERPROFILE%\.gemini\antigravity-cli）
 
 Claude 桌面端的普通聊天不会在电脑上记录 token 用量，所以导不出来。
 
@@ -38,6 +39,7 @@ Claude 桌面端的普通聊天不会在电脑上记录 token 用量，所以导
   TokenScopeExport.exe -claude D:\other\.claude\projects  额外读取一个 Claude Code 目录（可重复）
   TokenScopeExport.exe -codex D:\other\.codex             额外读取一个 Codex 目录（可重复）
   TokenScopeExport.exe -opencode D:\other\opencode.db     额外读取一个 OpenCode 数据库（可重复）
+  TokenScopeExport.exe -antigravity D:\other\.gemini      额外读取一个 Antigravity 目录（可重复）
   TokenScopeExport.exe -label "公司电脑"                  自定义记录标签
   TokenScopeExport.exe -no-pause                          结束后不等待回车
 

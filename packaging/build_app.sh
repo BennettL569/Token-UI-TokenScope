@@ -25,6 +25,9 @@ if [[ ! -x "$EXECUTABLE" ]]; then
 fi
 cp "$EXECUTABLE" "$MACOS/$APP_NAME"
 chmod +x "$MACOS/$APP_NAME"
+# Drop the debug map (stabs) and local symbols: they list every object file and source folder
+# by absolute path, which would publish the build machine's folder layout with the release.
+strip -S -x "$MACOS/$APP_NAME"
 
 cat > "$CONTENTS/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

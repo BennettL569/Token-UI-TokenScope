@@ -10,6 +10,7 @@ public enum ToolKind: String, Codable, CaseIterable, Identifiable, Sendable {
     case qoderCN = "QoderCN"
     case zCode = "ZCode"
     case deepSeekHarness = "DeepSeekHarness"
+    case antigravity = "Antigravity"
 
     public var id: String { rawValue }
 

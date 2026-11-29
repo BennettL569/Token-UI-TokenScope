@@ -343,7 +343,7 @@ public final class UsageStore: ObservableObject, @unchecked Sendable {
     /// upgrading user's records for a new tool would be priced by the generic $3 / $15 fallback. Only
     /// tools added after this mechanism belong here: their rows cannot already be in — or have been
     /// deleted from — an older database, so the merge can't resurrect a row the user removed.
-    public static let toolsSeededWhenFirstSeen: Set<ToolKind> = [.deepSeekHarness]
+    public static let toolsSeededWhenFirstSeen: Set<ToolKind> = [.deepSeekHarness, .antigravity]
 
     /// The default `(tool, model)` pricing rows of `toolsSeededWhenFirstSeen` tools missing from
     /// `knownTools` (the tools a previous launch had already seen).
@@ -887,7 +887,19 @@ public final class UsageStore: ObservableObject, @unchecked Sendable {
         ModelPricing(tool: .deepSeekHarness, model: "deepseek-v4-pro", inputPerMillion: 1.32, outputPerMillion: 3.96, cachePerMillion: 0.044),
         ModelPricing(tool: .deepSeekHarness, model: "deepseek-v4-flash", inputPerMillion: 0.3, outputPerMillion: 1.2, cachePerMillion: 0.006),
         ModelPricing(tool: .deepSeekHarness, model: "gpt-6.1-sol", inputPerMillion: 2, outputPerMillion: 10, cachePerMillion: 0.1),
-        ModelPricing(tool: .deepSeekHarness, model: "glm-5.3", inputPerMillion: 1.4, outputPerMillion: 4.4, cachePerMillion: 0.26)
+        ModelPricing(tool: .deepSeekHarness, model: "glm-5.3", inputPerMillion: 1.4, outputPerMillion: 4.4, cachePerMillion: 0.26),
+        // Antigravity: Google's Gemini API list prices (aistudio.google.com/docs/pricing, 2026-11-29),
+        // USD per 1M, standard tier (input / output incl. thinking / cached input). Carbon and Argon
+        // are at their standard price; an introductory price halves it until 2026-11-30. Likewise
+        // gemini-3.8-flash, introductory 0.75 / 3.75 / 0.075 until 2026-12-31. The Claude rows are
+        // Anthropic's list prices for the models Antigravity offers.
+        ModelPricing(tool: .antigravity, model: "gemini-4-neon", inputPerMillion: 3, outputPerMillion: 15, cachePerMillion: 0.15),
+        ModelPricing(tool: .antigravity, model: "gemini-4-carbon", inputPerMillion: 4, outputPerMillion: 20, cachePerMillion: 0.2),
+        ModelPricing(tool: .antigravity, model: "gemini-4-argon", inputPerMillion: 4, outputPerMillion: 20, cachePerMillion: 0.2),
+        ModelPricing(tool: .antigravity, model: "gemini-4-hydrogen", inputPerMillion: 1.5, outputPerMillion: 7.5, cachePerMillion: 0.075),
+        ModelPricing(tool: .antigravity, model: "gemini-3.8-flash", inputPerMillion: 1.5, outputPerMillion: 7.5, cachePerMillion: 0.15),
+        ModelPricing(tool: .antigravity, model: "claude-opus-5-5", inputPerMillion: 4, outputPerMillion: 20, cachePerMillion: 0.2),
+        ModelPricing(tool: .antigravity, model: "claude-sonnet-5-5", inputPerMillion: 2, outputPerMillion: 10, cachePerMillion: 0.1)
     ]
 }
 

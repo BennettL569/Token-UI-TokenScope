@@ -375,3 +375,208 @@ func TestBackupFileFormat(t *testing.T) {
 		t.Error("ids must be stable across exports")
 	}
 }
+
+// MARK: - Antigravity
+//
+// The fixtures and expected values mirror the Antigravity tests of TokenScopeCore, so the port
+// yields the records the Mac adapter derives from the same databases.
+
+func pbVarintBytes(v uint64) []byte {
+	var b []byte
+	for {
+		c := byte(v & 0x7f)
+		v >>= 7
+		if v != 0 {
+			c |= 0x80
+		}
+		b = append(b, c)
+		if v == 0 {
+			return b
+		}
+	}
+}
+
+func pbIntField(number, value int) []byte {
+	return append(pbVarintBytes(uint64(number<<3)), pbVarintBytes(uint64(value))...)
+}
+
+func pbBytesField(number int, payload []byte) []byte {
+	b := append(pbVarintBytes(uint64(number<<3|2)), pbVarintBytes(uint64(len(payload)))...)
+	return append(b, payload...)
+}
+
+func pbStringField(number int, s string) []byte { return pbBytesField(number, []byte(s)) }
+
+func cat(parts ...[]byte) []byte {
+	var b []byte
+	for _, p := range parts {
+		b = append(b, p...)
+	}
+	return b
+}
+
+func agyUsageFixture(messageID string, input, output, thinking, cacheRead int) []byte {
+	b := cat(pbIntField(1, 1427), pbIntField(2, input), pbIntField(3, output))
+	if cacheRead > 0 {
+		b = cat(b, pbIntField(5, cacheRead))
+	}
+	b = cat(b, pbIntField(6, 24), pbStringField(7, messageID))
+	if thinking > 0 {
+		b = cat(b, pbIntField(9, thinking))
+	}
+	return cat(b, pbIntField(10, output-thinking), pbStringField(11, messageID))
+}
+
+type agyFixture struct {
+	requestID, messageID               string
+	input, output, thinking, cacheRead int
+	steps                              []int
+	extraAttempts                      map[string]int
+	createdAt                          int
+	noUsage                            bool
+}
+
+func agyGenerationFixture(f agyFixture) []byte {
+	if f.steps == nil {
+		f.steps = []int{1}
+	}
+	chat := cat(pbStringField(1, "You are Antigravity."), pbIntField(3, 1427))
+	final := agyUsageFixture(f.messageID, f.input, f.output, f.thinking, f.cacheRead)
+	if !f.noUsage {
+		chat = cat(chat, pbBytesField(4, final))
+	}
+	if f.createdAt != 0 {
+		chat = cat(chat, pbBytesField(9, pbBytesField(4, cat(pbIntField(1, f.createdAt), pbIntField(2, 500_000_000)))))
+	}
+	for id, input := range f.extraAttempts {
+		chat = cat(chat, pbBytesField(17, cat(pbBytesField(2, agyUsageFixture(id, input, 0, 0, 0)), pbStringField(3, "RESOURCE_EXHAUSTED"), pbStringField(4, "trace"))))
+	}
+	if !f.noUsage {
+		chat = cat(chat, pbBytesField(17, cat(pbBytesField(2, final), pbStringField(4, "trace"))))
+	}
+	chat = cat(chat, pbStringField(19, "gemini-4-carbon"))
+	if f.requestID != "" {
+		chat = cat(chat, pbBytesField(20, cat(pbStringField(1, "request_id"), pbStringField(2, f.requestID))))
+	}
+	chat = cat(chat, pbBytesField(20, cat(pbStringField(1, "model_enum"), pbStringField(2, "MODEL_PLACEHOLDER_M427"))), pbStringField(21, "Gemini 4 Carbon (High)"))
+	var indices []byte
+	for _, s := range f.steps {
+		indices = append(indices, pbVarintBytes(uint64(s))...)
+	}
+	return cat(pbBytesField(2, indices), pbStringField(4, "exec-"+f.requestID), pbBytesField(1, chat))
+}
+
+func agyConversation(t *testing.T, path string, steps map[int]int, generations ...agyFixture) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, stmt := range []string{
+		"CREATE TABLE steps (idx integer, step_type integer NOT NULL DEFAULT 0, metadata blob, PRIMARY KEY (idx))",
+		"CREATE TABLE gen_metadata (idx integer, data blob, size integer NOT NULL DEFAULT 0, PRIMARY KEY (idx))",
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for idx, seconds := range steps {
+		metadata := cat(pbBytesField(1, cat(pbIntField(1, seconds), pbIntField(2, 137_000_000))), pbIntField(3, 2))
+		if _, err := db.Exec("INSERT INTO steps (idx, metadata) VALUES (?, ?)", idx, metadata); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for idx, g := range generations {
+		if _, err := db.Exec("INSERT INTO gen_metadata (idx, data) VALUES (?, ?)", idx, agyGenerationFixture(g)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestAntigravityParser(t *testing.T) {
+	blob := agyGenerationFixture(agyFixture{requestID: "traj-1-0", messageID: "resp-1", input: 10300, output: 38, thinking: 26, cacheRead: 2048, extraAttempts: map[string]int{"resp-0": 500}})
+	g, ok := parseAgyGeneration(blob)
+	if !ok || !g.hasUsage || g.usage != (agyUsage{input: 10300, output: 38, cacheRead: 2048, messageID: "resp-1"}) {
+		t.Fatalf("usage = %+v (ok %v)", g.usage, ok)
+	}
+	if g.requestID != "traj-1-0" || g.responseModel != "gemini-4-carbon" || len(g.stepIndices) != 1 || g.stepIndices[0] != 1 || len(g.retryUsages) != 2 {
+		t.Errorf("generation = %+v", g)
+	}
+	split := pbBytesField(1, pbBytesField(4, cat(pbIntField(2, 100), pbIntField(3, 12), pbIntField(9, 26), pbIntField(10, 12))))
+	if g, _ := parseAgyGeneration(split); g.usage.output != 38 {
+		t.Errorf("output must cover thinking and response, got %d", g.usage.output)
+	}
+	for _, bad := range [][]byte{blob[:len(blob)-1], {0x08}, {0x0B}} {
+		if _, ok := parseAgyGeneration(bad); ok {
+			t.Errorf("malformed blob %x accepted", bad)
+		}
+	}
+	for _, c := range [][4]string{
+		{"gemini-4-carbon", "", "Gemini 4 Carbon (High)", "gemini-4-carbon"},
+		{"", "", "Gemini 4 Carbon (High)", "gemini-4-carbon"},
+		{"", "models/gemini-3.8-flash", "", "gemini-3.8-flash"},
+		{"claude-opus-5-5@20261001", "", "", "claude-opus-5-5"},
+		{"", "", "Claude Sonnet 5.5 (Medium)", "claude-sonnet-5-5"},
+		{"Gemini-4-Neon-XHigh", "", "", "gemini-4-neon"},
+		{"", "", "", "antigravity"},
+	} {
+		if got := agyModelName(c[0], c[1], c[2]); got != c[3] {
+			t.Errorf("agyModelName(%q, %q, %q) = %q, want %q", c[0], c[1], c[2], got, c[3])
+		}
+	}
+}
+
+func TestAntigravityDesktopAndCLI(t *testing.T) {
+	gemini := filepath.Join(t.TempDir(), ".gemini")
+	desktop := filepath.Join(gemini, "antigravity", "conversations", "desk-1.db")
+	cli := filepath.Join(gemini, "antigravity-cli", "conversations", "cli-1.db")
+	agyConversation(t, desktop, map[int]int{1: 1_795_000_435},
+		agyFixture{requestID: "d-0", messageID: "rd-0", input: 14000, output: 40, thinking: 27},
+		agyFixture{requestID: "d-1", messageID: "rd-1", input: 15000, output: 20, cacheRead: 13000, steps: []int{3}, extraAttempts: map[string]int{"rd-1a": 400}, createdAt: 1_795_000_500},
+		agyFixture{requestID: "d-2", messageID: "rd-2", steps: []int{5}, noUsage: true}) // still running
+	agyConversation(t, cli, nil, agyFixture{requestID: "c-0", messageID: "rc-0", input: 10300, output: 38, createdAt: 1_795_000_289})
+	agyConversation(t, filepath.Join(gemini, "tmp", "other.db"), nil)
+
+	locations := []Location{
+		{"Antigravity", kindAntigravity, filepath.Join(gemini, "antigravity")},
+		{"Antigravity", kindAntigravity, filepath.Join(gemini, "antigravity-cli")},
+		{"Antigravity", kindAntigravity, gemini}, // finds the same two conversations: read once
+	}
+	records, results := collect(locations, options{account: "Windows · TEST", prices: defaultPrices})
+	byKey := map[string]Record{}
+	for _, r := range records {
+		byKey[r.DedupeKey] = r
+	}
+	want := []string{"Antigravity::request::request:d-0", "Antigravity::request::request:d-1", "Antigravity::request::request:d-1:attempt:rd-1a", "Antigravity::request::request:c-0"}
+	if len(records) != len(want) {
+		t.Fatalf("got %d records, want %d: %v", len(records), len(want), keysOf(byKey))
+	}
+	for _, key := range want {
+		if _, ok := byKey[key]; !ok {
+			t.Errorf("missing %s (have %v)", key, keysOf(byKey))
+		}
+	}
+	d0 := byKey["Antigravity::request::request:d-0"]
+	if d0.APIKeyHash != "antigravity" || d0.AccountID != "Windows · TEST" || d0.Model != "gemini-4-carbon" || d0.InputTokens != 14000 || d0.OutputTokens != 40 || math.Abs(d0.EstimatedCost-0.0568) > 1e-12 {
+		t.Errorf("desktop record = %+v", d0)
+	}
+	if math.Abs(d0.Timestamp-1_795_000_435.137) > 0.001 {
+		t.Errorf("a call without a start time takes its step's: %v", d0.Timestamp)
+	}
+	if c0 := byKey["Antigravity::request::request:c-0"]; c0.APIKeyHash != "antigravity-cli" || c0.Timestamp != 1_795_000_289.5 {
+		t.Errorf("CLI record = %+v", c0)
+	}
+	if d1 := byKey["Antigravity::request::request:d-1"]; d1.InputTokens != 15000 || d1.CacheTokens != 13000 || d1.CacheCreationTokens != 0 {
+		t.Errorf("input is the uncached part; cache reads are added once: %+v", d1)
+	}
+	if a := byKey["Antigravity::request::request:d-1:attempt:rd-1a"]; a.InputTokens != 400 {
+		t.Errorf("a failed attempt with its own usage is counted: %+v", a)
+	}
+	if results[0].Files != 1 || results[1].Files != 1 || results[2].Files != 0 || !results[2].Found {
+		t.Errorf("each conversation is read once: %+v", results)
+	}
+}

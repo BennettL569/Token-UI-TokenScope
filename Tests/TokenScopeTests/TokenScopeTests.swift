@@ -282,6 +282,7 @@ struct TokenScopeTests {
         #expect(ToolKind.qoderCN.reportsCacheCreation == false)
         #expect(ToolKind.zCode.reportsCacheCreation == false)
         #expect(ToolKind.deepSeekHarness.reportsCacheCreation == false)
+        #expect(ToolKind.antigravity.reportsCacheCreation == false)
     }
 
     @Test func recordShowsCacheCreationOnlyForClaudeOrPositive() {
@@ -293,7 +294,7 @@ struct TokenScopeTests {
         }
         #expect(record(.claudeCode, cacheCreation: 0).showsCacheCreation)
         #expect(record(.claudeCode, cacheCreation: 5).showsCacheCreation)
-        for tool in [ToolKind.codeX, .hermes, .openClaw, .openCode, .qoder, .qoderCN, .zCode, .deepSeekHarness] {
+        for tool in [ToolKind.codeX, .hermes, .openClaw, .openCode, .qoder, .qoderCN, .zCode, .deepSeekHarness, .antigravity] {
             #expect(record(tool, cacheCreation: 0).showsCacheCreation == false)
             #expect(record(tool, cacheCreation: 7).showsCacheCreation)
         }
@@ -1288,6 +1289,103 @@ struct TokenScopeTests {
         let hermesRecord = UsageRecord(source: .hermes, accountId: "a", apiKeyHash: "k", model: "deepseek-v4-pro", timestamp: Date(), inputTokens: 1_000_000, outputTokens: 0, cacheTokens: 0, rawSource: "r")
         #expect(PricingEngine.estimate(record: hermesRecord, pricing: withCustom.sorted { ($0.tool.rawValue, $0.model) < ($1.tool.rawValue, $1.model) }) == 9, "after a relaunch (rows sorted by tool) the user's row still prices it")
     }
+
+    // MARK: - Antigravity
+
+    @Test func antigravityParserReadsUsageAttemptsAndModel() throws {
+        let blob = agyGeneration(requestId: "traj-1-0", messageId: "resp-1", input: 10300, output: 38, thinking: 26, cacheRead: 2048, extraAttempts: [("resp-0", 500)])
+        let generation = try #require(AntigravityUsageAdapter.parseGeneration(blob), "a well-formed generation must parse")
+        let usage = generation.usage
+        #expect(usage?.inputTokens == 10300 && usage?.outputTokens == 38 && usage?.cacheReadTokens == 2048 && usage?.cacheWriteTokens == 0 && usage?.messageId == "resp-1", "the final usage is read")
+        #expect(generation.requestId == "traj-1-0" && generation.responseModel == "gemini-4-carbon" && generation.displayName == "Gemini 4 Carbon (High)", "request id and model are read")
+        #expect(generation.stepIndices == [1] && generation.executionId == "exec-traj-1-0" && generation.hasChatModel, "steps and execution id are read")
+        #expect(generation.retryUsages.map(\.messageId) == ["resp-0", "resp-1"], "every attempt is listed, the successful one too")
+        // Thinking left out of output_tokens is added back.
+        let split = pbBytes(1, pbBytes(4, pbInt(2, 100) + pbInt(3, 12) + pbInt(9, 26) + pbInt(10, 12)))
+        #expect(AntigravityUsageAdapter.parseGeneration(split)?.usage?.outputTokens == 38, "output covers thinking and response")
+        #expect(AntigravityUsageAdapter.parseGeneration(Array(blob.dropLast())) == nil, "a truncated blob is rejected, not misread")
+        #expect(AntigravityUsageAdapter.parseGeneration([0x08]) == nil && AntigravityUsageAdapter.parseGeneration([0x0B]) == nil, "a cut varint or a group is malformed")
+        #expect(AntigravityUsageAdapter.parseGeneration([])?.hasChatModel == false, "an empty row is no model call")
+    }
+
+    @Test func antigravityModelNamesDropTheThinkingLevel() throws {
+        let name = AntigravityUsageAdapter.modelName
+        #expect(name("gemini-4-carbon", nil, "Gemini 4 Carbon (High)") == "gemini-4-carbon", "the response model wins")
+        #expect(name(nil, nil, "Gemini 4 Carbon (High)") == "gemini-4-carbon", "the display name is the fallback")
+        #expect(name("", "models/gemini-3.8-flash", nil) == "gemini-3.8-flash", "a resource path is cut to the model")
+        #expect(name("claude-opus-5-5@20261001", nil, nil) == "claude-opus-5-5", "a Vertex version is dropped")
+        #expect(name(nil, nil, "Claude Sonnet 5.5 (Medium)") == "claude-sonnet-5-5", "Claude display names map onto Anthropic ids")
+        #expect(name("Gemini-4-Neon-XHigh", nil, nil) == "gemini-4-neon", "a selector's thinking level is dropped")
+        #expect(name(nil, nil, nil) == "antigravity", "no name at all")
+    }
+
+    @Test func antigravityAdapterReadsDesktopAndCLIConversationsIncrementally() async throws {
+        let dir = try makeTempDirectory("antigravity")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let root = dir.appendingPathComponent("gemini")
+        let desktopDir = root.appendingPathComponent("antigravity/conversations")
+        let cliDir = root.appendingPathComponent("antigravity-cli/conversations")
+        for directory in [desktopDir, cliDir, root.appendingPathComponent("tmp")] {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        }
+        let desktop = desktopDir.appendingPathComponent("desk-1.db").path
+        let cli = cliDir.appendingPathComponent("cli-1.db").path
+        agyExec(root.appendingPathComponent("antigravity/conversation_summaries.db").path, "")
+        agyExec(root.appendingPathComponent("tmp/other.db").path, "")
+        agyExec(desktop, "INSERT INTO steps (idx, metadata) VALUES (1, \(agyHex(agyStep(createdAt: 1_795_000_435))));")
+        agyInsert(desktop, idx: 0, agyGeneration(requestId: "d-0", messageId: "rd-0", input: 14000, output: 40, thinking: 27))
+        agyInsert(desktop, idx: 1, agyGeneration(requestId: "d-1", messageId: "rd-1", input: 15000, output: 20, cacheRead: 13000, steps: [3], extraAttempts: [("rd-1a", 400)], createdAt: 1_795_000_500))
+        agyInsert(cli, idx: 0, agyGeneration(requestId: "c-0", messageId: "rc-0", input: 10300, output: 38, createdAt: 1_795_000_289))
+        #expect(AntigravityUsageAdapter.discoverDatabases(roots: [root.path]) == [cli, desktop], "both apps' conversations are found, and nothing else")
+
+        let adapter = AntigravityUsageAdapter(defaultRoots: [root.path])
+        let repo = PersistentUsageRepository(dbURL: dir.appendingPathComponent("usage.sqlite"))
+        let source = UsageSource(tool: .antigravity, name: "t", accountId: "a", apiKeyIdentity: "i")
+        func pass(fullScan: Bool = false) async throws -> [String: UsageRecord] {
+            let records = try await adapter.refresh(source: source, pricing: UsageStore.defaultPricing(), cursorStore: repo, fullScan: fullScan)
+            return Dictionary(records.map { ($0.requestId ?? "", $0) }, uniquingKeysWith: { first, _ in first })
+        }
+
+        let first = try await pass()
+        #expect(Set(first.keys) == ["request:d-0", "request:d-1", "request:d-1:attempt:rd-1a", "request:c-0"], "one record per call, plus the failed attempt")
+        let d0 = first["request:d-0"]
+        #expect(d0?.source == .antigravity && d0?.apiKeyHash == "antigravity" && d0?.accountId == "desk-1" && d0?.model == "gemini-4-carbon", "a desktop record names its app and conversation")
+        #expect(d0?.inputTokens == 14000 && d0?.outputTokens == 40 && d0?.estimatedCost == Decimal(string: "0.0568"), "tokens and cost")
+        #expect(abs((d0?.timestamp.timeIntervalSince1970 ?? 0) - 1_795_000_435.137) < 0.001, "a call without a start time takes its step's")
+        #expect(first["request:c-0"]?.apiKeyHash == "antigravity-cli" && first["request:c-0"]?.timestamp.timeIntervalSince1970 == 1_795_000_289.5, "a CLI record names the CLI")
+        #expect(first["request:d-1:attempt:rd-1a"]?.inputTokens == 400, "a failed attempt with its own usage is counted")
+        #expect(first["request:d-1"]?.inputTokens == 15000 && first["request:d-1"]?.cacheTokens == 13000 && first["request:d-1"]?.totalTokens == 28020, "input is the uncached part; cache reads are added once")
+        let second = try await pass()
+        #expect(second.isEmpty, "an unchanged conversation is not read again")
+
+        agyInsert(desktop, idx: 2, agyGeneration(requestId: "d-2", messageId: "rd-2", input: 16000, output: 10, steps: [5], createdAt: 1_795_000_600))
+        let third = try await pass()
+        #expect(Set(third.keys) == ["request:d-1", "request:d-1:attempt:rd-1a", "request:d-2"], "a new call is read, and the newest row before it again")
+        agyInsert(desktop, idx: 3, agyGeneration(requestId: "d-3", messageId: "rd-3", input: 0, output: 0, steps: [7], usage: false))
+        let fourth = try await pass()
+        #expect(Set(fourth.keys) == ["request:d-2"], "a call still running adds nothing yet")
+        agyInsert(desktop, idx: 3, agyGeneration(requestId: "d-3", messageId: "rd-3", input: 17000, output: 12, steps: [7], createdAt: 1_795_000_700))
+        let fifth = try await pass()
+        #expect(Set(fifth.keys) == ["request:d-3"], "once it has finished, its usage is read")
+
+        agyExec(desktop, "DELETE FROM gen_metadata;")
+        for i in 0...3 {
+            agyInsert(desktop, idx: i, agyGeneration(requestId: "e-\(i)", messageId: "re-\(i)", input: 1000, output: 10, createdAt: 1_795_001_000 + i))
+        }
+        let rewound = try await pass()
+        #expect(Set(rewound.keys) == ["request:e-0", "request:e-1", "request:e-2", "request:e-3"], "a rewound and re-grown conversation is read from the start")
+        let full = try await pass(fullScan: true)
+        #expect(full.count == 5 && full["request:c-0"] != nil, "a full scan reads every conversation")
+    }
+
+    @Test func antigravityPricingIsSeededForUpgradingUsers() throws {
+        let olderTools = Set(ToolKind.allCases.filter { $0 != .antigravity }.map(\.rawValue))
+        let seeded = UsageStore.defaultPricingForNewlySeenTools(knownTools: olderTools)
+        #expect(!seeded.isEmpty && seeded.allSatisfy { $0.tool == .antigravity } && seeded.contains { $0.model == "gemini-4-carbon" }, "an upgrade seeds the Antigravity rows")
+        let record = UsageRecord(source: .antigravity, accountId: "a", apiKeyHash: "antigravity", model: "gemini-3.8-flash", timestamp: Date(), inputTokens: 1_000_000, outputTokens: 1_000_000, cacheTokens: 0, rawSource: "r")
+        #expect(PricingEngine.estimate(record: record, pricing: UsageStore.defaultPricing()) == 9, "gemini-3.8-flash is priced at its list price")
+        #expect(AdapterRegistry().adapter(for: .antigravity) is AntigravityUsageAdapter, "the adapter is registered")
+    }
 }
 
 // MARK: - DeepSeek Harness fixtures
@@ -1336,4 +1434,85 @@ private func dshMessage(seq: Int, id: String, input: Int, output: Int = 10, cach
 
 private func dshEndSeed(seq: Int, inherited: Bool) -> String {
     #"{"type":"session/end-seed","seq":\#(seq),"time":1794400005000,"data":{\#(inherited ? #""inherited":true"# : "")}}"# + "\n"
+}
+
+// MARK: - Antigravity fixtures
+
+/// Protobuf encoding, enough to build Antigravity `gen_metadata` / `steps` blobs.
+private func pbVarint(_ value: UInt64) -> [UInt8] {
+    var value = value
+    var bytes: [UInt8] = []
+    repeat {
+        var byte = UInt8(value & 0x7F)
+        value >>= 7
+        if value != 0 { byte |= 0x80 }
+        bytes.append(byte)
+    } while value != 0
+    return bytes
+}
+
+private func pbInt(_ number: Int, _ value: Int) -> [UInt8] {
+    pbVarint(UInt64(number << 3)) + pbVarint(UInt64(value))
+}
+
+private func pbBytes(_ number: Int, _ payload: [UInt8]) -> [UInt8] {
+    pbVarint(UInt64(number << 3 | 2)) + pbVarint(UInt64(payload.count)) + payload
+}
+
+private func pbString(_ number: Int, _ text: String) -> [UInt8] {
+    pbBytes(number, Array(text.utf8))
+}
+
+/// A `ModelUsageStats`: `output` is thinking + response, as Antigravity writes it.
+private func agyUsage(messageId: String, input: Int, output: Int, thinking: Int = 0, cacheRead: Int = 0) -> [UInt8] {
+    var usage = pbInt(1, 1427) + pbInt(2, input) + pbInt(3, output)
+    if cacheRead > 0 { usage += pbInt(5, cacheRead) }
+    usage += pbInt(6, 24) + pbString(7, messageId)
+    if thinking > 0 { usage += pbInt(9, thinking) }
+    return usage + pbInt(10, output - thinking) + pbString(11, messageId)
+}
+
+/// A `CortexStepGeneratorMetadata` as Antigravity stores it: the step indices, the execution id, and
+/// a chat model carrying a prompt, the usage, `retry_infos` (which repeat the successful attempt),
+/// the response model and the `request_id` custom metadata. `usage: nil` is a call still running.
+private func agyGeneration(requestId: String?, messageId: String, input: Int, output: Int, thinking: Int = 0, cacheRead: Int = 0, model: String = "gemini-4-carbon", steps: [Int] = [1], extraAttempts: [(id: String, input: Int)] = [], createdAt: Int? = nil, usage: Bool = true) -> [UInt8] {
+    var chat = pbString(1, "You are Antigravity.") + pbInt(3, 1427)
+    let final = agyUsage(messageId: messageId, input: input, output: output, thinking: thinking, cacheRead: cacheRead)
+    if usage { chat += pbBytes(4, final) }
+    if let createdAt { chat += pbBytes(9, pbBytes(4, pbInt(1, createdAt) + pbInt(2, 500_000_000))) }
+    for attempt in extraAttempts {
+        chat += pbBytes(17, pbBytes(2, agyUsage(messageId: attempt.id, input: attempt.input, output: 0)) + pbString(3, "RESOURCE_EXHAUSTED") + pbString(4, "trace"))
+    }
+    if usage { chat += pbBytes(17, pbBytes(2, final) + pbString(4, "trace")) }
+    chat += pbString(19, model)
+    if let requestId { chat += pbBytes(20, pbString(1, "request_id") + pbString(2, requestId)) }
+    chat += pbBytes(20, pbString(1, "model_enum") + pbString(2, "MODEL_PLACEHOLDER_M427"))
+    chat += pbString(21, "Gemini 4 Carbon (High)")
+    let indices = steps.flatMap { pbVarint(UInt64($0)) }
+    return pbBytes(2, indices) + pbString(4, "exec-\(requestId ?? messageId)") + pbBytes(1, chat)
+}
+
+/// A `CortexStepMetadata` created at `seconds`.
+private func agyStep(createdAt seconds: Int) -> [UInt8] {
+    pbBytes(1, pbInt(1, seconds) + pbInt(2, 137_000_000)) + pbInt(3, 2)
+}
+
+private func agyHex(_ bytes: [UInt8]) -> String {
+    "X'" + bytes.map { String(format: "%02X", $0) }.joined() + "'"
+}
+
+/// Runs `sql` against the database at `path`, creating it with Antigravity's conversation schema first.
+private func agyExec(_ path: String, _ sql: String) {
+    var db: OpaquePointer?
+    guard sqlite3_open(path, &db) == SQLITE_OK else { return }
+    defer { sqlite3_close(db) }
+    let schema = """
+    CREATE TABLE IF NOT EXISTS steps (idx integer, step_type integer NOT NULL DEFAULT 0, status integer NOT NULL DEFAULT 0, metadata blob, step_payload blob, PRIMARY KEY (idx));
+    CREATE TABLE IF NOT EXISTS gen_metadata (idx integer, data blob, size integer NOT NULL DEFAULT 0, PRIMARY KEY (idx));
+    """
+    sqlite3_exec(db, schema + sql, nil, nil, nil)
+}
+
+private func agyInsert(_ path: String, idx: Int, _ generation: [UInt8]) {
+    agyExec(path, "INSERT OR REPLACE INTO gen_metadata (idx, data) VALUES (\(idx), \(agyHex(generation)));")
 }

@@ -132,6 +132,7 @@ public struct PlaceholderUsageAdapter: UsageAdapter {
         case .qoder, .qoderCN: return ["qoder", "claude-sonnet-4"]
         case .zCode: return ["GLM-5.2", "GLM-5"]
         case .deepSeekHarness: return ["deepseek-flash", "deepseek-v4-pro"]
+        case .antigravity: return ["gemini-4-carbon", "gemini-3.8-flash"]
         }
     }
 }
@@ -189,7 +190,8 @@ public struct AdapterRegistry: Sendable {
                 defaultGlobPatterns: ["~/.zcode/cli/rollout/*.jsonl"],
                 parser: LocalUsageParser.parseZCodeLine
             ),
-            .deepSeekHarness: DeepSeekHarnessUsageAdapter()
+            .deepSeekHarness: DeepSeekHarnessUsageAdapter(),
+            .antigravity: AntigravityUsageAdapter()
         ]
     }
 

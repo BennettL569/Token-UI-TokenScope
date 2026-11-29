@@ -21,10 +21,11 @@ import (
 type locationKind int
 
 const (
-	kindClaude locationKind = iota // a Claude Code `projects` directory
-	kindCowork                     // Claude Desktop's local-agent-mode-sessions (Cowork)
-	kindCodex                      // a Codex home (`sessions/`, `archived_sessions/`)
-	kindOpenCode                   // an OpenCode database file
+	kindClaude      locationKind = iota // a Claude Code `projects` directory
+	kindCowork                          // Claude Desktop's local-agent-mode-sessions (Cowork)
+	kindCodex                           // a Codex home (`sessions/`, `archived_sessions/`)
+	kindOpenCode                        // an OpenCode database file
+	kindAntigravity                     // Antigravity's ~/.gemini, an app-data or conversations folder, or one database
 )
 
 // Location is one place usage is read from.
@@ -81,6 +82,13 @@ func defaultLocations() []Location {
 	}
 	for _, dir := range openCodeDirs {
 		locations = append(locations, Location{"OpenCode", kindOpenCode, filepath.Join(dir, "opencode.db")})
+	}
+
+	// Antigravity: the desktop app and the agy CLI, then any other app-data folder under ~/.gemini
+	// (the conversations already read are skipped).
+	gemini := filepath.Join(home, ".gemini")
+	for _, path := range []string{filepath.Join(gemini, "antigravity"), filepath.Join(gemini, "antigravity-cli"), gemini} {
+		locations = append(locations, Location{"Antigravity", kindAntigravity, path})
 	}
 	return dedupeLocations(locations)
 }
@@ -184,6 +192,16 @@ func collect(locations []Location, opts options) ([]Record, []LocationResult) {
 			if _, statErr := os.Stat(location.Path); statErr == nil {
 				results[i].Found, results[i].Files = true, 1
 				err = readOpenCode(location.Path, opts, add)
+			}
+		case kindAntigravity:
+			var databases []string
+			databases, results[i].Found = antigravityDatabases(location.Path)
+			for _, db := range databases {
+				if key := pathKey(db); !readFiles[key] {
+					readFiles[key] = true
+					results[i].Files++
+					err = errors.Join(err, readAntigravity(db, opts, add))
+				}
 			}
 		}
 		results[i].Err = err

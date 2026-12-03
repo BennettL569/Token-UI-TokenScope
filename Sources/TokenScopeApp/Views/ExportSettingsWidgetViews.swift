@@ -211,7 +211,7 @@ struct SettingsView: View {
                     Divider()
                     updatesSection
                     Divider()
-                    Label(lang.select("No statistics are uploaded by default; all aggregation, import and export happen on this machine.", "默认不上传任何统计数据；所有聚合、导入、导出都在本机完成。"), systemImage: "lock.shield")
+                    Label(lang.select("Statistics stay on this machine unless you set up WebDAV sync, which only sends them to your own server.", "统计数据只保存在本机；仅当你自己配置了 WebDAV 同步时，才会发送到你指定的服务器。"), systemImage: "lock.shield")
                     Label(lang.select("API keys are stored in the macOS Keychain; the UI shows only a masked identity.", "API Key 使用 macOS Keychain 保存，界面仅显示脱敏标识。"), systemImage: "key")
                     Button(role: .destructive) { confirmClear = true } label: {
                         Label(lang.select("Clear local statistics", "一键清除本地统计数据"), systemImage: "trash")
@@ -222,6 +222,10 @@ struct SettingsView: View {
         .confirmationDialog(lang.select("Clear all local usage statistics? A safety backup of the database is saved first; you can restore it from Export / Import.", "确认清除所有本地 usage 统计？清除前会自动保存一份数据库安全备份，可在「导出 / 导入」页恢复。"), isPresented: $confirmClear, titleVisibility: .visible) {
             Button(lang.select("Clear", "清除"), role: .destructive) { Task { await store.clearLocalData() } }
             Button(lang.select("Cancel", "取消"), role: .cancel) {}
+        } message: {
+            if store.syncSettings.isConfigured {
+                Text(lang.select("WebDAV sync is set up: the next sync downloads these records from the server again. To start over everywhere, also delete the sync folder on the server.", "已配置 WebDAV 同步：下次同步会从服务器重新取回这些记录。如需全部重来，请同时删除服务器上的同步文件夹。"))
+            }
         }
         .confirmationDialog(lang.select("Re-read all token data from scratch? Every configured data source is rescanned, which takes longer than a normal incremental refresh. Records whose original logs no longer exist are kept, and the database is backed up first.", "确认从头重读全部 Token 数据？这会重新扫描全部已配置数据源，耗时会比普通增量刷新更长。原始日志已不存在的历史记录会保留，开始前会自动备份数据库。"), isPresented: $confirmFullRebuild, titleVisibility: .visible) {
             Button(lang.select("Full rebuild", "全量重读"), role: .destructive) { Task { await store.rebuildAllData() } }

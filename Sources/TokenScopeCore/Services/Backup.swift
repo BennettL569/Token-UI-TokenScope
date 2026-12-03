@@ -20,6 +20,8 @@ public struct UsageBackup: Codable, Sendable, Equatable {
     public var records: [Record]
     public var pricing: [Pricing]
     public var budgets: [Budget]
+    /// Only in sync files: keys of records their device deleted as stale (`UsageSync`).
+    public var retractedKeys: [String]?
 
     public init(exportedAt: Date, appVersion: String?, records: [Record], pricing: [Pricing], budgets: [Budget]) {
         self.format = Self.formatIdentifier

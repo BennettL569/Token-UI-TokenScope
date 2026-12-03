@@ -1,9 +1,9 @@
 # TokenScope
 
-> A local-first, native macOS app that tracks **token usage, estimated cost, trends and budgets** across local AI coding/chat tools. It reads local logs and SQLite databases only, aggregates everything on-device, and has **no upload path**.
+> A local-first, native macOS app that tracks **token usage, estimated cost, trends and budgets** across local AI coding/chat tools. It reads local logs and SQLite databases only, aggregates everything on-device, and uploads nothing unless you turn on **WebDAV sync** to your own server.
 
 <p>
-  <img alt="version" src="https://img.shields.io/badge/version-1.1.20-7728ff">
+  <img alt="version" src="https://img.shields.io/badge/version-1.1.21-7728ff">
   <img alt="platform" src="https://img.shields.io/badge/macOS-14%2B-blue">
   <img alt="swift" src="https://img.shields.io/badge/Swift-6-orange">
   <img alt="ui" src="https://img.shields.io/badge/UI-SwiftUI-72e7ff">
@@ -49,7 +49,8 @@ It **only reads local files and local SQLite databases**, normalizes and aggrega
 
 - **Bilingual UI (English / 中文)** — English by default; switch language live in Settings and the choice is persisted.
 - **Unified multi-tool tracking** — aggregates usage from Claude Code, Codex, Hermes, OpenClaw, OpenCode, DeepSeek Harness, Antigravity and more in one place.
-- **Local-first, zero upload** — reads local logs / SQLite only; data stays on your machine. No telemetry, no upload path.
+- **Local-first** — reads local logs / SQLite only; data stays on your machine. No telemetry. The only upload is the optional WebDAV sync, to a server you choose.
+- **WebDAV sync between Macs** — combine the usage of several Macs through your own WebDAV storage (Nutstore/坚果云, Nextcloud, a NAS …), manually or on a schedule. Each Mac writes only its own files, merging never changes a Mac's own records, and nothing is lost if a Mac is cleared or reinstalled: its first sync brings its history back.
 - **Incremental sync** — per-file resume cursors mean only newly appended data is parsed by default; a full re-read is one click away and keeps history whose original logs are already gone.
 - **SQLite persistence** — normalized records, pricing, budgets and cursors are stored in SQLite (WAL). Records are keyed independently of sources/accounts, so historical usage survives source/account removal.
 - **Cost estimation** — per-million-token pricing; when a source already reports cost (Hermes, OpenClaw, OpenCode), the source-provided cost is preferred.
@@ -158,7 +159,7 @@ There are **two parallel test suites** covering the same logic (update both when
 ```bash
 # 1) Hand-rolled fast checker (no XCTest/Swift Testing runtime dependency)
 swift run TokenScopeCoreTestsRunner
-#    expected: TokenScopeCoreTestsRunner: 73 checks passed (count is derived, so it stays in sync)
+#    expected: TokenScopeCoreTestsRunner: 88 checks passed (count is derived, so it stays in sync)
 
 # 2) Swift Testing suite
 swift test
@@ -254,7 +255,7 @@ Two reusable adapter shapes: `LocalJSONLUsageAdapter` (a generic line-by-line JS
 ~/Library/Application Support/TokenScope/usage.sqlite   # WAL mode
 ```
 
-Tables: `usage_records`, `model_pricing`, `budget_rules`, `refresh_cursors`. A legacy `usage-records.json` is auto-migrated once on first open.
+Tables: `usage_records`, `model_pricing`, `budget_rules`, `refresh_cursors`, plus `synced_files` and `retracted_records` for WebDAV sync. A legacy `usage-records.json` is auto-migrated once on first open.
 
 Automatic safety snapshots live in `Backups/` next to the database (`usage-<date>-<reason>.sqlite`, newest 5 kept). One is written before every full re-read, clear, import and data migration, and an operation that deletes or rewrites records doesn't run without one.
 
@@ -268,6 +269,15 @@ Automatic safety snapshots live in `Backups/` next to the database (`usage-<date
 Because the key is independent of source/account, **historical usage survives source or account removal**. `totalTokens = input + output + cache`, computed in the initializer.
 
 Codex events carry no id, so their request id is `<session file name>#<timestamp>#<tokens>`. It uses the file *name*, not the path, because Codex moves archived sessions from `sessions/YYYY/MM/DD/` to `archived_sessions/`. The earlier path-based key counted every archived session twice; the database is re-keyed (and those duplicates removed) automatically on open.
+
+### WebDAV sync between Macs
+
+Configured on the **Sync** screen (server address, user name, password, folder; manual or automatic every 5 min – 1 h, plus once at launch). The password is kept in the Keychain. `UsageSync` does the work through a small `WebDAVClient` (PROPFIND / MKCOL / GET / PUT / DELETE, Basic auth):
+
+- Each Mac publishes the records it collected itself as one file per week (UTC weeks since 1970): `usage_<device>_w<week>_r<revision>_<digest>_<bytes>.tokenscope`, a raw-DEFLATE-compressed full-backup JSON (`UsageBackup`) without record ids. The device id is a hash of the Mac's hardware UUID and home folder, so a Mac set up from a copy of another still gets its own. The name says everything a sync needs to know, so an idle sync is one listing; files with a size other than their name's are cut-off uploads and ignored.
+- Records from other Macs are *mirrored* (`usage_records.sync_device`): they follow their device's newest file and are never published again; this Mac's own records are never changed by a sync. Mirrored records whose device has no file for that week (a new server, a retired Mac), or that their device stopped publishing without retracting them (a reinstalled Mac), are published by the Macs that hold them.
+- **Nothing is lost:** a Mac replaces one of its files only after reading it back in the same sync, so a cleared or reinstalled database first gets its history back; old revisions are deleted only once the server lists the new one complete; a record missing from a file deletes nothing. The only deletion is an explicit retraction: records a full rebuild prunes are listed in `retracted_records` and in the next file, and other Macs then delete their copies, after a safety snapshot. A snapshot is also taken before another Mac's data first comes in.
+- Costs travel with the records (each Mac prices its own usage), so every Mac shows the same totals.
 
 ### Incremental sync (cursors)
 
@@ -289,7 +299,7 @@ cost = inputTokens  / 1_000_000 * inputPrice
      + cacheTokens  / 1_000_000 * cachePrice
 ```
 
-Matching order is `(tool, model)` → `(model)` → a hardcoded fallback. **Source-provided cost is preferred when present** (Hermes `estimated_cost_usd`, OpenClaw `usage.cost.total`, OpenCode cost fields). Money is `Decimal` internally, bridged to `Double` only for SQLite / SwiftUI. You can add, update or delete model pricing on the **Pricing** screen (persisted to SQLite). Prices are USD per million tokens (input / output / cache read), and default rows cover current Claude, OpenAI, GLM, DeepSeek, MiMo and Kimi models at their official list prices. A record's cost is fixed when it is read, except that records priced by the $3 / $15 / $0.30 fallback (their model had no price yet) are re-priced on the next launch once the model gets one; a safety snapshot is taken first. Editing an existing price only affects records read afterwards.
+Matching order is `(tool, model)` → `(model)` → a hardcoded fallback. **Source-provided cost is preferred when present** (Hermes `estimated_cost_usd`, OpenClaw `usage.cost.total`, OpenCode cost fields). Money is `Decimal` internally, bridged to `Double` only for SQLite / SwiftUI. You can add, update or delete model pricing on the **Pricing** screen (persisted to SQLite). Prices are USD per million tokens (input / output / cache read), and default rows cover current Claude, OpenAI, GLM, DeepSeek, MiMo and Kimi models at their official list prices. A record's cost is fixed when it is read, except that records priced by the $3 / $15 / $0.30 fallback (their model had no price yet) are re-priced on the next launch once the model gets one; a safety snapshot is taken first. Editing an existing price only affects records read afterwards. Imported records that carry the fallback cost (from an exporter that had no price for the model) get this Mac's price on import. Records synced from another Mac keep that Mac's cost, so every Mac shows the same totals.
 
 Budget progress has two modes (toggle in-app):
 
@@ -331,7 +341,7 @@ The app does heavy work (parsing potentially **gigabytes** of local logs) withou
 
 ## Privacy & security
 
-- Reads local files and local SQLite only — **no telemetry / upload path**.
+- Reads local files and local SQLite only — **no telemetry**. Nothing is uploaded unless you set up WebDAV sync, which sends usage records (token counts, costs, model names, account labels and log file paths — never conversation content) only to the server you enter. Use `https://`; plain `http://` is accepted only for servers on the local network.
 - Counting usage **does not require an API key**.
 - The UI shows only account / API identity labels or masked values; real keys go through macOS Keychain via `KeychainService`.
 - Export **redacts** account / API-key identifiers by default.
@@ -349,7 +359,7 @@ Token-UI-TokenScope/
 │   ├── TokenScopeCore/           # logic core
 │   │   ├── Adapters/             # UsageAdapter + per-tool adapters and parsers
 │   │   ├── Models/               # Models.swift
-│   │   ├── Services/             # Engines / ImportExport / Backup / CodexDedupeKey / Keychain / WidgetSummary / Config
+│   │   ├── Services/             # Engines / ImportExport / Backup / UsageSync / WebDAVClient / CodexDedupeKey / Keychain / WidgetSummary / Config
 │   │   └── Storage/              # UsageStore / PersistentUsageRepository / SafetyBackups / RebuildPruning
 │   ├── TokenScopeCoreTestsRunner/
 │   └── TokenScopeSmoke/
@@ -369,6 +379,7 @@ Token-UI-TokenScope/
 
 | Version | Notes |
 |---|---|
+| **v1.1.21** | **WebDAV sync between Macs:** the new **Sync** screen combines the usage statistics of several Macs through your own WebDAV storage (Jianguoyun, Nextcloud, a NAS, …), on demand or automatically every 5 to 60 minutes. Each Mac writes only its own files, one per week, so syncs running at the same time never overwrite each other. A missing file never deletes anything, and a cleared or reinstalled Mac gets its history back on its first sync. The password is kept in the Keychain, and plain `http://` is allowed only on the local network. Budgets aren't synced. Costs travel with the records, so every Mac shows the same totals. **Imported costs fixed:** records imported from an older Windows exporter that had no price for their model carried the $3 / $15 / $0.30 fallback cost. They are re-priced once with the default prices, after a safety snapshot; models whose price you edited are left alone. Later imports give such records this Mac's price. |
 | **v1.1.20** | **Antigravity support:** usage from Google Antigravity is now tracked, from both the desktop app (`~/.gemini/antigravity`) and the `agy` CLI (`~/.gemini/antigravity-cli`). Each conversation is a SQLite database whose model calls are stored as protobuf, read by a built-in decoder. Every model call is counted once, including thinking tokens and cache reads, and a failed attempt with usage of its own is counted too. Desktop and CLI records are tagged `antigravity` / `antigravity-cli`, so the two can be told apart. Default prices cover Gemini 4 Neon, Carbon, Argon and Hydrogen, Gemini 3.8 Flash and the Claude models Antigravity offers, at their standard list prices. The Windows exporter (now `TokenScopeExport-windows-1.0.2.zip`) exports Antigravity usage as well. |
 | **v1.1.19** | **DeepSeek Harness support:** usage from DeepSeek Harness sessions (`~/.dsh/sessions`, or `$DSH_HOME/sessions`) is now tracked. Its zstd-compressed session logs are read by a built-in decoder. Every billed request is counted once: final replies, failed or retried attempts, and context compaction. Forked sessions don't count their parent's history again, and older log generations kept after a migration are skipped. **Current prices:** default rows now cover current Claude, OpenAI, GLM, DeepSeek, MiMo and Kimi models at their official list prices (USD per million tokens). On upgrade, rows your table lacks are added once and your own prices are never overwritten. **Fairer history:** records that were priced at the $3 / $15 / $0.30 fallback because their model had no price yet are re-priced once that model gets one. A safety snapshot is taken first, and editing an existing price still only affects records read afterwards. The Windows exporter (now `TokenScopeExport-windows-1.0.1.zip`) carries the same default prices. |
 | **v1.1.18** | **Windows usage export:** a new standalone program ([tools/windows-exporter](tools/windows-exporter), attached to the release as `TokenScopeExport-windows-1.0.0.zip`) exports a Windows PC's Claude Code, Claude Desktop Cowork, Codex and OpenCode usage into a backup file that the Mac app imports from Export / Import. It reads only, and every exported record matches what the Mac app derives from the same log. **Log reading fix:** a log line with invalid UTF-8 no longer stops the whole file from being read. Previously every record after that line was skipped, and a full re-read could then have pruned those records as stale. |

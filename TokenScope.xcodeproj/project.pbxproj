@@ -37,6 +37,7 @@
 		6765A1408E23FFDA85FCA13E /* UsageAdapter.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA04A79847530558FDD2AC52 /* UsageAdapter.swift */; };
 		6F9CD124430921AAB1B4EB15 /* App.swift in Sources */ = {isa = PBXBuildFile; fileRef = 616FF21BFC7B4BDB1641E61C /* App.swift */; };
 		719331D241F422DF0E27441B /* SettingsViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8DEA93A9720861CD08C87428 /* SettingsViews.swift */; };
+		D0DE00000000000000000040 /* SyncView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0DE00000000000000000019 /* SyncView.swift */; };
 		7921D94F02A5EB8E9B616172 /* Cocoa.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6A50A6A8D04FF0C84E8E31F2 /* Cocoa.framework */; };
 		7D8F90DE5713F0EA624CEF2F /* ImportExport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F19DA2B91CBDAA8A6E0F790 /* ImportExport.swift */; };
 		7DA45125720BF47C07D390C9 /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7E643F92FDAC52D4F3F447EB /* SwiftUI.framework */; };
@@ -83,6 +84,10 @@
 		D0DE00000000000000000034 /* Zstd.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0DE00000000000000000014 /* Zstd.swift */; };
 		D0DE00000000000000000035 /* DeepSeekHarnessUsageAdapter.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0DE00000000000000000015 /* DeepSeekHarnessUsageAdapter.swift */; };
 		D0DE00000000000000000036 /* AntigravityUsageAdapter.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0DE00000000000000000016 /* AntigravityUsageAdapter.swift */; };
+		D0DE00000000000000000028 /* UsageSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0DE00000000000000000018 /* UsageSync.swift */; };
+		D0DE00000000000000000038 /* UsageSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0DE00000000000000000018 /* UsageSync.swift */; };
+		D0DE00000000000000000027 /* WebDAVClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0DE00000000000000000017 /* WebDAVClient.swift */; };
+		D0DE00000000000000000037 /* WebDAVClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0DE00000000000000000017 /* WebDAVClient.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -162,6 +167,7 @@
 		8076B8FD8007D409B4B0D8AC /* TokenScopeWidgets-Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; name = "TokenScopeWidgets-Info.plist"; path = "Config/TokenScopeWidgets-Info.plist"; sourceTree = "<group>"; };
 		89B01FDCBB5F10BD3248598E /* WidgetKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; path = WidgetKit.framework; sourceTree = "<group>"; };
 		8DEA93A9720861CD08C87428 /* SettingsViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SettingsViews.swift; path = Sources/TokenScopeApp/Views/SettingsViews.swift; sourceTree = SOURCE_ROOT; };
+		D0DE00000000000000000019 /* SyncView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SyncView.swift; path = Sources/TokenScopeApp/Views/SyncView.swift; sourceTree = SOURCE_ROOT; };
 		902F0221473B6D95A807B58F /* ReadOnlySQLite.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ReadOnlySQLite.swift; path = Sources/TokenScopeCore/Adapters/ReadOnlySQLite.swift; sourceTree = SOURCE_ROOT; };
 		94CF14953188D561B711863F /* Localization.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Localization.swift; path = Sources/TokenScopeCore/Services/Localization.swift; sourceTree = SOURCE_ROOT; };
 		99A9AFA0F7ECE55B05E877A9 /* Theme.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Theme.swift; path = Sources/TokenScopeApp/Theme/Theme.swift; sourceTree = SOURCE_ROOT; };
@@ -187,6 +193,8 @@
 		D0DE00000000000000000014 /* Zstd.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Zstd.swift; path = Sources/TokenScopeCore/Services/Zstd.swift; sourceTree = SOURCE_ROOT; };
 		D0DE00000000000000000015 /* DeepSeekHarnessUsageAdapter.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DeepSeekHarnessUsageAdapter.swift; path = Sources/TokenScopeCore/Adapters/DeepSeekHarnessUsageAdapter.swift; sourceTree = SOURCE_ROOT; };
 		D0DE00000000000000000016 /* AntigravityUsageAdapter.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AntigravityUsageAdapter.swift; path = Sources/TokenScopeCore/Adapters/AntigravityUsageAdapter.swift; sourceTree = SOURCE_ROOT; };
+		D0DE00000000000000000018 /* UsageSync.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = UsageSync.swift; path = Sources/TokenScopeCore/Services/UsageSync.swift; sourceTree = SOURCE_ROOT; };
+		D0DE00000000000000000017 /* WebDAVClient.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = WebDAVClient.swift; path = Sources/TokenScopeCore/Services/WebDAVClient.swift; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -351,6 +359,8 @@
 				D0DE00000000000000000014 /* Zstd.swift */,
 				D0DE00000000000000000015 /* DeepSeekHarnessUsageAdapter.swift */,
 				D0DE00000000000000000016 /* AntigravityUsageAdapter.swift */,
+				D0DE00000000000000000018 /* UsageSync.swift */,
+				D0DE00000000000000000017 /* WebDAVClient.swift */,
 			);
 			name = TokenScopeCore;
 			sourceTree = "<group>";
@@ -365,6 +375,7 @@
 				65EAC7718757E8764A12E227 /* ExportSettingsWidgetViews.swift */,
 				A71DD59819FA65C24B03E35D /* RootView.swift */,
 				8DEA93A9720861CD08C87428 /* SettingsViews.swift */,
+				D0DE00000000000000000019 /* SyncView.swift */,
 				64C6153403D17CCFD0408057 /* UsageViews.swift */,
 			);
 			name = TokenScopeApp;
@@ -575,6 +586,8 @@
 				D0DE00000000000000000024 /* Zstd.swift in Sources */,
 				D0DE00000000000000000025 /* DeepSeekHarnessUsageAdapter.swift in Sources */,
 				D0DE00000000000000000026 /* AntigravityUsageAdapter.swift in Sources */,
+				D0DE00000000000000000028 /* UsageSync.swift in Sources */,
+				D0DE00000000000000000027 /* WebDAVClient.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -589,6 +602,7 @@
 				CD4BC7C70E0015F38F1BFE8F /* ExportSettingsWidgetViews.swift in Sources */,
 				C99C3EDDE734466462B50BF2 /* RootView.swift in Sources */,
 				719331D241F422DF0E27441B /* SettingsViews.swift in Sources */,
+				D0DE00000000000000000040 /* SyncView.swift in Sources */,
 				C8EFAFFCAB520E08534B2D69 /* UsageViews.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -621,6 +635,8 @@
 				D0DE00000000000000000034 /* Zstd.swift in Sources */,
 				D0DE00000000000000000035 /* DeepSeekHarnessUsageAdapter.swift in Sources */,
 				D0DE00000000000000000036 /* AntigravityUsageAdapter.swift in Sources */,
+				D0DE00000000000000000038 /* UsageSync.swift in Sources */,
+				D0DE00000000000000000037 /* WebDAVClient.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -719,7 +735,7 @@
 				INSTALL_PATH = "$(LOCAL_LIBRARY_DIR)/Frameworks";
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks @loader_path/Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.1.20;
+				MARKETING_VERSION = 1.1.21;
 				ONLY_ACTIVE_ARCH = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = com.tokenscope.core;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -744,7 +760,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks @loader_path/../Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.1.20;
+				MARKETING_VERSION = 1.1.21;
 				ONLY_ACTIVE_ARCH = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = com.tokenscope.tests;
 				SDKROOT = macosx;
@@ -773,7 +789,7 @@
 				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright © 2026 TokenScope.";
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.1.20;
+				MARKETING_VERSION = 1.1.21;
 				ONLY_ACTIVE_ARCH = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = com.tokenscope.app;
 				PRODUCT_NAME = TokenScope;
@@ -796,7 +812,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = "Config/TokenScopeWidgets-Info.plist";
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.1.20;
+				MARKETING_VERSION = 1.1.21;
 				ONLY_ACTIVE_ARCH = YES;
 				OTHER_SWIFT_FLAGS = "$(inherited) -D WIDGET_EXTENSION_DIRECT_CORE";
 				PRODUCT_BUNDLE_IDENTIFIER = com.tokenscope.app.TokenScopeWidgetsExtension;
@@ -826,7 +842,7 @@
 				INSTALL_PATH = "$(LOCAL_LIBRARY_DIR)/Frameworks";
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks @loader_path/Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.1.20;
+				MARKETING_VERSION = 1.1.21;
 				ONLY_ACTIVE_ARCH = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = com.tokenscope.core;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -851,7 +867,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks @loader_path/../Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.1.20;
+				MARKETING_VERSION = 1.1.21;
 				ONLY_ACTIVE_ARCH = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = com.tokenscope.tests;
 				SDKROOT = macosx;
@@ -935,7 +951,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = "Config/TokenScopeWidgets-Info.plist";
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.1.20;
+				MARKETING_VERSION = 1.1.21;
 				ONLY_ACTIVE_ARCH = YES;
 				OTHER_SWIFT_FLAGS = "$(inherited) -D WIDGET_EXTENSION_DIRECT_CORE";
 				PRODUCT_BUNDLE_IDENTIFIER = com.tokenscope.app.TokenScopeWidgetsExtension;
@@ -967,7 +983,7 @@
 				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright © 2026 TokenScope.";
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.1.20;
+				MARKETING_VERSION = 1.1.21;
 				ONLY_ACTIVE_ARCH = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = com.tokenscope.app;
 				PRODUCT_NAME = TokenScope;

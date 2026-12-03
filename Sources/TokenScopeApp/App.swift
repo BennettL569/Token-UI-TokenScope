@@ -17,6 +17,7 @@ struct TokenScopeApp: App {
                     .frame(minWidth: 1120, minHeight: 720)
                     .task {
                         await store.refreshOnLaunch()
+                        if store.syncSettings.automatic { await store.syncNow() }
                     }
                     .task {
                         // Opt-in only (off by default): a single check on launch, never auto-install.

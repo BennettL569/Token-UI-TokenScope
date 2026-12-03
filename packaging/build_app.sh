@@ -60,6 +60,14 @@ cat > "$CONTENTS/Info.plist" <<PLIST
   <true/>
   <key>NSSupportsAutomaticGraphicsSwitching</key>
   <true/>
+  <key>NSAppTransportSecurity</key>
+  <dict>
+    <!-- WebDAV sync: plain http only to servers on the local network (a NAS); https everywhere else. -->
+    <key>NSAllowsLocalNetworking</key>
+    <true/>
+  </dict>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>TokenScope connects to the WebDAV server you set up for sync.</string>
 </dict>
 </plist>
 PLIST

@@ -84,6 +84,19 @@ public final class UsageStore: ObservableObject, @unchecked Sendable {
         }
     }
 
+    /// WebDAV sync preferences. Persisted to `UserDefaults`; changing them restarts the auto-sync loop.
+    @Published public var syncSettings: WebDAVSyncSettings {
+        didSet {
+            guard oldValue != syncSettings else { return }
+            UserDefaults.standard.set(try? JSONEncoder().encode(syncSettings), forKey: Self.syncSettingsDefaultsKey)
+            restartAutoSyncTimer()
+        }
+    }
+    @Published public private(set) var isSyncing = false
+    /// The outcome of the latest sync (or connection test), in the language it ran in.
+    @Published public private(set) var syncMessage: String?
+    @Published public private(set) var syncFailed = false
+
     private let repository: PersistentUsageRepository
     private let registry: AdapterRegistry
     /// Where each refresh writes the widget summary; nil skips it (tests, so they never overwrite
@@ -94,7 +107,11 @@ public final class UsageStore: ObservableObject, @unchecked Sendable {
     /// interval then runs an incremental `refreshAll()`. Restarting cancels the old one first, so
     /// there is never more than one in flight.
     private var autoRefreshTask: Task<Void, Never>?
+    /// The running auto-sync loop, if any.
+    private var autoSyncTask: Task<Void, Never>?
 
+    static let syncSettingsDefaultsKey = "TokenScopeWebDAVSync"
+    static let syncPasswordAccount = "webdav-sync"
     static let languageDefaultsKey = "TokenScopeLanguage"
     static let autoRefreshEnabledDefaultsKey = "TokenScopeAutoRefreshEnabled"
     static let autoRefreshIntervalDefaultsKey = "TokenScopeAutoRefreshInterval"
@@ -129,6 +146,10 @@ public final class UsageStore: ObservableObject, @unchecked Sendable {
     /// The models that had a pricing row at the end of the last launch; see
     /// `repriceFallbackPricedRecords(previouslyPricedModels:)`.
     static let pricedModelsDefaultsKey = "TokenScopePricedModels"
+    /// Set once the one-time repair of imported fallback costs has run (v1.1.21): records imported
+    /// after their model was priced kept their exporter's fallback cost, and the regular pass only
+    /// looks at newly priced models.
+    static let importedFallbackRepairDefaultsKey = "TokenScopeImportedFallbackRepaired"
 
     /// Localizes an inline English/Chinese pair for the current `language`.
     public func L(_ english: String, _ chinese: String) -> String {
@@ -154,6 +175,7 @@ public final class UsageStore: ObservableObject, @unchecked Sendable {
         self.language = UserDefaults.standard.string(forKey: Self.languageDefaultsKey).flatMap(AppLanguage.init(rawValue:)) ?? .english
         self.autoRefreshEnabled = UserDefaults.standard.bool(forKey: Self.autoRefreshEnabledDefaultsKey)
         self.autoRefreshInterval = UserDefaults.standard.string(forKey: Self.autoRefreshIntervalDefaultsKey).flatMap(RefreshInterval.init(rawValue:)) ?? .oneMinute
+        self.syncSettings = UserDefaults.standard.data(forKey: Self.syncSettingsDefaultsKey).flatMap { try? JSONDecoder().decode(WebDAVSyncSettings.self, from: $0) } ?? WebDAVSyncSettings()
         self.sources = Self.defaultSources()
         let calendar = Calendar.current
         let now = Date()
@@ -178,10 +200,12 @@ public final class UsageStore: ObservableObject, @unchecked Sendable {
         self.records = repository.all()
         rebuildDashboardSnapshot()
         restartAutoRefreshTimer()
+        restartAutoSyncTimer()
     }
 
     deinit {
         autoRefreshTask?.cancel()
+        autoSyncTask?.cancel()
     }
 
     /// (Re)starts the auto-refresh loop to match the current `autoRefreshEnabled` / `autoRefreshInterval`,
@@ -305,9 +329,15 @@ public final class UsageStore: ObservableObject, @unchecked Sendable {
         }
         // Records parsed before their model had a price carry the generic fallback cost; give them
         // the real one now that a row exists (a catalog row above, or one the user added).
-        let previouslyPriced = UserDefaults.standard.stringArray(forKey: Self.pricedModelsDefaultsKey).map { Set($0) }
+        var previouslyPriced = UserDefaults.standard.stringArray(forKey: Self.pricedModelsDefaultsKey).map { Set($0) }
+        if !UserDefaults.standard.bool(forKey: Self.importedFallbackRepairDefaultsKey) {
+            // Once: also the models still at their default prices, for records imported with a
+            // fallback cost after the model was priced. An edited row never rewrites history.
+            previouslyPriced = previouslyPriced?.subtracting(Self.modelsAtDefaultPrices(pricing))
+        }
         if let pricedNow = await repriceFallbackPricedRecords(previouslyPricedModels: previouslyPriced) {
             UserDefaults.standard.set(pricedNow.sorted(), forKey: Self.pricedModelsDefaultsKey)
+            UserDefaults.standard.set(true, forKey: Self.importedFallbackRepairDefaultsKey)
         }
         if storedParserVersion < Self.parserVersion {
             // A parser-version bump can newly recognize models that didn't exist before (Codex
@@ -384,9 +414,39 @@ public final class UsageStore: ObservableObject, @unchecked Sendable {
         }
     }
 
+    /// Models whose every row still has its default prices: re-pricing with them can't apply a price
+    /// the user set.
+    public static func modelsAtDefaultPrices(_ pricing: [ModelPricing]) -> Set<String> {
+        let defaults = Dictionary(defaultPricing().map { ($0.id, $0) }) { first, _ in first }
+        func same(_ a: Decimal, _ b: Decimal) -> Bool { abs(NSDecimalNumber(decimal: a).doubleValue - NSDecimalNumber(decimal: b).doubleValue) < 1e-9 }
+        let edited = Set(pricing.filter { row in
+            guard let base = defaults[row.id] else { return true }
+            return !(same(row.inputPerMillion, base.inputPerMillion) && same(row.outputPerMillion, base.outputPerMillion) && same(row.cachePerMillion, base.cachePerMillion))
+        }.map(\.model))
+        return Set(pricing.map(\.model)).subtracting(edited)
+    }
+
+    /// Imported records become this Mac's own, but carry the cost their exporter estimated: one whose
+    /// model the exporter had no price for (an older Windows exporter, say) has the generic fallback
+    /// cost. This gives those the price this Mac has, by the rule of `recordsRepricedFromFallback`.
+    public static func importedRecordsRepriced(_ records: [UsageBackup.Record], pricing: [ModelPricing]) -> [UsageBackup.Record] {
+        let known = records.compactMap { r in
+            ToolKind(rawValue: r.source).map { tool in
+                UsageRecord(source: tool, accountId: r.accountId, apiKeyHash: r.apiKeyHash, model: r.model, timestamp: Date(timeIntervalSince1970: r.timestamp), inputTokens: r.inputTokens, outputTokens: r.outputTokens, cacheTokens: r.cacheTokens, cacheCreationTokens: r.cacheCreationTokens, estimatedCost: Decimal(r.estimatedCost), requestId: r.requestId, dedupeKey: r.dedupeKey, rawSource: r.rawSource)
+            }
+        }
+        let costs = Dictionary(recordsRepricedFromFallback(known, pricing: pricing).map { ($0.dedupeKey, NSDecimalNumber(decimal: $0.estimatedCost).doubleValue) }) { first, _ in first }
+        guard !costs.isEmpty else { return records }
+        return records.map { record in
+            var copy = record
+            copy.estimatedCost = costs[record.dedupeKey] ?? record.estimatedCost
+            return copy
+        }
+    }
+
     /// Applies `recordsRepricedFromFallback` to the stored records for the models that have gained a
     /// row since `previouslyPricedModels` (all models when `nil`), after a safety snapshot (no
-    /// snapshot, no change). A model is therefore re-priced once, when it first gets a price; editing
+    /// snapshot, no change). Records mirrored from another Mac keep their device's cost. A model is therefore re-priced once, when it first gets a price; editing
     /// an existing row never rewrites history. Returns the models priced now, to pass in next time —
     /// or `nil` if it couldn't run (another operation holds the gate, or the snapshot failed), so the
     /// caller keeps the old set and it runs again on the next launch.
@@ -401,10 +461,13 @@ public final class UsageStore: ObservableObject, @unchecked Sendable {
         if eligible?.isEmpty == true { return pricedNow }
         let current = records
         let prices = pricing
-        let repriced = await Task.detached { Self.recordsRepricedFromFallback(current, pricing: prices, eligibleModels: eligible) }.value
+        let repo = repository
+        guard let repriced = await Task.detached(operation: { () -> [UsageRecord]? in
+            guard let mirrored = try? repo.mirroredKeys() else { return nil }
+            return Self.recordsRepricedFromFallback(current.filter { !mirrored.contains($0.dedupeKey) }, pricing: prices, eligibleModels: eligible)
+        }).value else { return nil }
         guard !repriced.isEmpty else { return pricedNow }
         if await writeSafetySnapshot(reason: "before-reprice") != nil { return nil }
-        let repo = repository
         let reloaded = await Task.detached {
             repo.upsert(repriced)
             return repo.all()
@@ -507,8 +570,8 @@ public final class UsageStore: ObservableObject, @unchecked Sendable {
         }.value
     }
 
-    /// Adds the backup's records that aren't stored yet; existing records are never changed or
-    /// removed. With `restoreSettings`, the backup's pricing and budgets also replace the local
+    /// Adds the backup's records that aren't stored yet (fallback-priced ones with this Mac's price, see
+    /// `importedRecordsRepriced`); existing records are never changed or removed. With `restoreSettings`, the backup's pricing and budgets also replace the local
     /// rows for the same tool + model / period. A safety snapshot is written first, and nothing is
     /// imported without one. Returns the number of records added.
     @MainActor
@@ -519,8 +582,9 @@ public final class UsageStore: ObservableObject, @unchecked Sendable {
         if let snapshotError = await writeSafetySnapshot(reason: "before-import") { throw snapshotError }
         let repo = repository
         let backup = preview.backup
+        let prices = pricing
         let inserted = try await Task.detached {
-            let inserted = try repo.importBackupRecords(backup.records)
+            let inserted = try repo.importBackupRecords(Self.importedRecordsRepriced(backup.records, pricing: prices))
             if restoreSettings { try repo.restoreSettings(pricing: backup.pricing, budgets: backup.budgets) }
             return inserted
         }.value
@@ -533,6 +597,122 @@ public final class UsageStore: ObservableObject, @unchecked Sendable {
         rebuildDashboardSnapshot()
         await writeWidgetSummary(records: reloaded)
         return inserted
+    }
+
+    // MARK: - WebDAV sync
+
+    /// Saves the sync account after checking that the server accepts it; the sync folder is created if
+    /// needed. Nothing is saved when the check fails. The password goes to the Keychain; an empty one
+    /// keeps the saved password, but only for the same server and user, so it is never sent elsewhere.
+    @MainActor
+    public func connectSync(server: String, username: String, password: String, folder: String) async {
+        guard !isSyncing else { return }
+        isSyncing = true
+        defer { isSyncing = false }
+        let server = server.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            var password = password
+            if password.isEmpty, server == syncSettings.server, username == syncSettings.username { password = try await savedSyncPassword() }
+            let client = try WebDAVClient(server: server, folder: folder, username: username, password: password)
+            _ = try await client.list()
+            let newPassword = password
+            try await Task.detached { try KeychainService.shared.saveAPIKey(newPassword, account: Self.syncPasswordAccount) }.value
+            var settings = syncSettings
+            settings.server = server
+            settings.username = username
+            settings.folder = folder
+            syncSettings = settings
+            reportSync(L("Connected. The account is saved.", "连接成功，账号已保存。"))
+        } catch {
+            reportSync(describeSyncError(error), failed: true)
+        }
+    }
+
+    /// Forgets the sync account. Usage already merged here, and the files on the server, stay.
+    @MainActor
+    public func disconnectSync() {
+        syncSettings = WebDAVSyncSettings()
+        try? KeychainService.shared.deleteAPIKey(account: Self.syncPasswordAccount)
+        syncMessage = nil
+    }
+
+    /// Reads this Mac's newest usage, then exchanges it with the other devices through the configured
+    /// server. Used by the sync button and the auto-sync loop; does nothing while a sync is running.
+    @MainActor
+    public func syncNow() async {
+        guard syncSettings.isConfigured, !isSyncing else { return }
+        isSyncing = true
+        defer { isSyncing = false }
+        await refreshAll()
+        do {
+            let settings = syncSettings
+            let client = try WebDAVClient(server: settings.server, folder: settings.folder, username: settings.username, password: try await savedSyncPassword())
+            let result = try await exchangeUsage(UsageSync(folder: client, repository: repository))
+            let time = Date().formatted(date: .abbreviated, time: .shortened)
+            var message = L("Synced \(time): \(result.added.formatted()) records added from the server, \(result.uploaded) files uploaded.", "\(time) 同步完成：从服务器新增 \(result.added.formatted()) 条记录，上传 \(result.uploaded) 个文件。")
+            if result.unreadable > 0 {
+                message += L(" \(result.unreadable) files could not be read; they may come from a newer TokenScope.", "有 \(result.unreadable) 个文件无法读取，可能来自更新版本的 TokenScope。")
+            }
+            reportSync(message)
+        } catch {
+            reportSync(describeSyncError(error), failed: true)
+        }
+    }
+
+    /// Read off the main thread: macOS may ask for permission first (after an update, for example).
+    private func savedSyncPassword() async throws -> String {
+        try await Task.detached { try KeychainService.shared.readAPIKey(account: Self.syncPasswordAccount) ?? "" }.value
+    }
+
+    /// One exchange. Only the database part holds the busy gate, so a slow server never blocks a
+    /// refresh. Public for tests.
+    @MainActor
+    public func exchangeUsage(_ sync: UsageSync) async throws -> (added: Int, uploaded: Int, unreadable: Int) {
+        let incoming = try await sync.fetch()
+        while isRefreshing { try await Task.sleep(for: .milliseconds(200)) }
+        isRefreshing = true
+        let before = records.count
+        let outgoing: UsageSync.Outgoing
+        do {
+            defer { isRefreshing = false }
+            outgoing = try await Task.detached { try sync.merge(incoming) }.value
+            if !incoming.isEmpty {
+                let repo = repository
+                let reloaded = await Task.detached { repo.all() }.value
+                records = reloaded
+                rebuildDashboardSnapshot()
+                await writeWidgetSummary(records: reloaded)
+                refreshProgress = L("Sync complete: \(records.count) records", "同步完成：\(records.count) 条")
+            }
+        }
+        let added = max(0, records.count - before)
+        return (added, try await sync.publish(outgoing), incoming.unreadable.count)
+    }
+
+    /// (Re)starts the auto-sync loop to match `syncSettings`, or stops it.
+    private func restartAutoSyncTimer() {
+        autoSyncTask?.cancel()
+        autoSyncTask = nil
+        guard syncSettings.isConfigured, syncSettings.automatic else { return }
+        let seconds = syncSettings.interval.seconds
+        autoSyncTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                if Task.isCancelled { return }
+                // In a task of its own: restarting this loop must not cancel a running sync.
+                await Task { await self?.syncNow() }.value
+            }
+        }
+    }
+
+    @MainActor
+    private func reportSync(_ message: String, failed: Bool = false) {
+        syncMessage = message
+        syncFailed = failed
+    }
+
+    private func describeSyncError(_ error: Error) -> String {
+        (error as? WebDAVError)?.message(language) ?? L("Sync failed: \(error.localizedDescription)", "同步失败：\(error.localizedDescription)")
     }
 
     /// Writes a `SafetyBackups` snapshot ahead of an operation that deletes or rewrites stored

@@ -790,6 +790,309 @@ struct TokenScopeTests {
         #expect(SafetyBackups.list(for: other).count == 1)
     }
 
+    // MARK: - WebDAV sync
+
+    private func syncRecord(_ id: String, output: Int = 10, at timestamp: Double = 1_780_000_000, model: String = "m", cost: Decimal = 1) -> UsageRecord {
+        UsageRecord(source: .claudeCode, accountId: "a", apiKeyHash: "k", model: model, timestamp: Date(timeIntervalSince1970: timestamp), inputTokens: 5, outputTokens: output, cacheTokens: 0, estimatedCost: cost, requestId: id, rawSource: "/Users/me/.claude/projects/p/s.jsonl")
+    }
+
+    /// One full sync of `repo` as device `device`. Returns how many files it uploaded.
+    @discardableResult
+    private func syncOnce(_ repo: PersistentUsageRepository, as device: String, through folder: MemorySyncFolder) async throws -> Int {
+        let sync = UsageSync(folder: folder, repository: repo, device: device)
+        return try await sync.publish(sync.merge(sync.fetch()))
+    }
+
+    private func requestIds(_ repo: PersistentUsageRepository) -> Set<String> { Set(repo.all().compactMap(\.requestId)) }
+
+    @Test func syncMergesDevicesAndSettles() async throws {
+        let dir = try makeTempDirectory("sync-merge")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let a = PersistentUsageRepository(dbURL: dir.appendingPathComponent("a.sqlite"))
+        let b = PersistentUsageRepository(dbURL: dir.appendingPathComponent("b.sqlite"))
+        let folder = MemorySyncFolder()
+        a.upsert([syncRecord("a1"), syncRecord("a2", at: 1_781_000_000)])
+        b.upsert([syncRecord("b1")])
+        let first = try await syncOnce(a, as: "aa", through: folder)
+        #expect(first == 2, "one file per week expected")
+        try await syncOnce(b, as: "bb", through: folder)
+        try await syncOnce(a, as: "aa", through: folder)
+        #expect(requestIds(a) == ["a1", "a2", "b1"], "A should have everything")
+        #expect(requestIds(b) == ["a1", "a2", "b1"], "B should have everything")
+        // Mirrored records are not published again, and re-reading a log (new random ids) is no change.
+        a.upsert([syncRecord("a1")])
+        let idleA = try await syncOnce(a, as: "aa", through: folder)
+        let idleB = try await syncOnce(b, as: "bb", through: folder)
+        #expect(idleA == 0 && idleB == 0, "an idle sync must upload nothing")
+
+        // A record still growing when it was first synced is updated; its old file is replaced.
+        a.upsert([syncRecord("a1", output: 99)])
+        try await syncOnce(a, as: "aa", through: folder)
+        try await syncOnce(b, as: "bb", through: folder)
+        #expect(b.all().first { $0.requestId == "a1" }?.outputTokens == 99, "B kept a stale copy")
+        let names = await folder.files.keys.count
+        #expect(names == 3, "replaced files should be deleted")
+    }
+
+    @Test func syncNeverChangesOwnRecords() async throws {
+        // Both Macs hold the same record (say, one was set up from the other): each keeps its own.
+        let dir = try makeTempDirectory("sync-own")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let a = PersistentUsageRepository(dbURL: dir.appendingPathComponent("a.sqlite"))
+        let b = PersistentUsageRepository(dbURL: dir.appendingPathComponent("b.sqlite"))
+        let folder = MemorySyncFolder()
+        a.upsert([syncRecord("same", output: 1)])
+        b.upsert([syncRecord("same", output: 2)])
+        for _ in 0..<2 {
+            try await syncOnce(a, as: "aa", through: folder)
+            try await syncOnce(b, as: "bb", through: folder)
+        }
+        #expect(a.all().map(\.outputTokens) == [1], "A's own record changed")
+        #expect(b.all().map(\.outputTokens) == [2], "B's own record changed")
+        // A rebuild may prune this Mac's records, never mirrored ones.
+        b.upsert([syncRecord("b1")])
+        try await syncOnce(b, as: "bb", through: folder)
+        try await syncOnce(a, as: "aa", through: folder)
+        a.deleteRecords(dedupeKeys: a.all().map(\.dedupeKey))
+        #expect(requestIds(a) == ["b1"], "pruning must spare mirrored records")
+    }
+
+    @Test func syncRestoresClearedHistoryBeforePublishing() async throws {
+        // The server may hold the only copy of older usage. A database that lost it must read it back
+        // instead of replacing the file with the little it has left.
+        let dir = try makeTempDirectory("sync-restore")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let a = PersistentUsageRepository(dbURL: dir.appendingPathComponent("a.sqlite"))
+        let b = PersistentUsageRepository(dbURL: dir.appendingPathComponent("b.sqlite"))
+        let folder = MemorySyncFolder()
+        a.upsert([syncRecord("old"), syncRecord("older")])
+        try await syncOnce(a, as: "aa", through: folder)
+        try await syncOnce(b, as: "bb", through: folder)
+        a.clear()
+        a.upsert([syncRecord("new")])
+        try await syncOnce(a, as: "aa", through: folder)
+        try await syncOnce(b, as: "bb", through: folder)
+        #expect(requestIds(a) == ["old", "older", "new"], "cleared history did not come back")
+        #expect(requestIds(b) == ["old", "older", "new"], "B lost history")
+
+        // Cleared while the upload is still running: what was uploaded must not count as still held.
+        a.upsert([syncRecord("newest")])
+        let sync = UsageSync(folder: folder, repository: a, device: "aa")
+        let outgoing = try await sync.merge(sync.fetch())
+        a.clear()
+        _ = try await sync.publish(outgoing)
+        a.upsert([syncRecord("after")])
+        try await syncOnce(a, as: "aa", through: folder)
+        #expect(requestIds(a) == ["old", "older", "new", "newest", "after"], "history lost by a clear during a sync")
+
+        // An own file that can't be read is never replaced.
+        a.clear()
+        a.upsert([syncRecord("x")])
+        let name = await folder.files.keys.first { $0.hasPrefix("usage_aa_") }!
+        let size = await folder.files[name]!.count
+        await folder.set(name, Data(count: size))
+        let uploaded = try await syncOnce(a, as: "aa", through: folder)
+        let remaining = await folder.files[name]
+        #expect(uploaded == 0 && remaining != nil, "an unreadable own file was replaced")
+    }
+
+    @Test func syncDropsRecordsTheirDeviceNoLongerPublishes() async throws {
+        // A newer version re-keyed a record on A. Keeping the old copy on B would count it twice.
+        let dir = try makeTempDirectory("sync-rekey")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let a = PersistentUsageRepository(dbURL: dir.appendingPathComponent("a/usage.sqlite"))
+        let b = PersistentUsageRepository(dbURL: dir.appendingPathComponent("b/usage.sqlite"))
+        let folder = MemorySyncFolder()
+        a.upsert([syncRecord("old-key"), syncRecord("kept")])
+        b.upsert([syncRecord("b1")])
+        try await syncOnce(a, as: "aa", through: folder)
+        try await syncOnce(b, as: "bb", through: folder)
+        a.deleteRecords(dedupeKeys: [syncRecord("old-key").dedupeKey])
+        a.upsert([syncRecord("new-key")])
+        try await syncOnce(a, as: "aa", through: folder)
+        #expect(SafetyBackups.list(for: b).count == 1, "a snapshot before A's data first came in")
+        try await syncOnce(b, as: "bb", through: folder)
+        #expect(requestIds(b) == ["new-key", "kept", "b1"], "B should follow A's re-keyed record")
+        #expect(SafetyBackups.list(for: b).count == 2, "a deletion needs a snapshot first")
+        try await syncOnce(a, as: "aa", through: folder)
+        #expect(requestIds(a) == ["new-key", "kept", "b1"], "the pruned record must not come back")
+
+        // A record that moved into the next week, leaving its old week empty: the old file is replaced
+        // too (instead of being downloaded again on every sync), and pruning it later reaches B.
+        let boundary = 2951 * 604_800.0 // a week nothing else is in
+        a.upsert([syncRecord("mover", at: boundary - 100)])
+        try await syncOnce(a, as: "aa", through: folder)
+        a.upsert([syncRecord("mover", at: boundary + 3500)])
+        try await syncOnce(a, as: "aa", through: folder)
+        let readsBefore = await folder.reads
+        try await syncOnce(a, as: "aa", through: folder)
+        let readsAfter = await folder.reads
+        #expect(readsAfter == readsBefore, "an idle sync downloaded files")
+        let carriers = try await folder.files.values.filter { data in
+            try BackupService.decode((data as NSData).decompressed(using: .zlib) as Data).records.contains { $0.requestId == "mover" }
+        }
+        #expect(carriers.count == 1, "the emptied week's file should no longer hold the record")
+        try await syncOnce(b, as: "bb", through: folder)
+        a.deleteRecords(dedupeKeys: [syncRecord("mover").dedupeKey])
+        try await syncOnce(a, as: "aa", through: folder)
+        try await syncOnce(b, as: "bb", through: folder)
+        #expect(!requestIds(b).contains("mover"), "a pruned record stayed on B")
+        // Moved into a week this Mac has no file for yet, and pruned there before the next sync.
+        a.upsert([syncRecord("jumper", at: boundary - 100)])
+        try await syncOnce(a, as: "aa", through: folder)
+        try await syncOnce(b, as: "bb", through: folder)
+        a.upsert([syncRecord("jumper", at: boundary + 604_800 + 3500)])
+        a.deleteRecords(dedupeKeys: [syncRecord("jumper").dedupeKey])
+        try await syncOnce(a, as: "aa", through: folder)
+        try await syncOnce(b, as: "bb", through: folder)
+        #expect(!requestIds(b).contains("jumper"), "a record pruned in a week without a file stayed on B")
+    }
+
+    @Test func syncIgnoresCutOffUploadsAndForeignFiles() async throws {
+        let dir = try makeTempDirectory("sync-partial")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let a = PersistentUsageRepository(dbURL: dir.appendingPathComponent("a.sqlite"))
+        let b = PersistentUsageRepository(dbURL: dir.appendingPathComponent("b.sqlite"))
+        let folder = MemorySyncFolder()
+        a.upsert([syncRecord("a1")])
+        try await syncOnce(a, as: "aa", through: folder)
+        let (name, data) = await folder.files.first!
+        await folder.set(name, data.prefix(data.count / 2))
+        await folder.set("notes.txt", Data("hello".utf8))
+        try await syncOnce(b, as: "bb", through: folder)
+        #expect(b.all().isEmpty, "half a file must not be read")
+        try await syncOnce(a, as: "aa", through: folder)
+        try await syncOnce(b, as: "bb", through: folder)
+        #expect(requestIds(b) == ["a1"], "the cut-off file should have been uploaded again")
+        let names = await Set(folder.files.keys)
+        #expect(names.contains("notes.txt") && names.count == 2, "only own outdated files may be deleted")
+    }
+
+    @Test func syncBringsBackWhatAnyDeviceStillHolds() async throws {
+        // A new, empty server, and A lost its older records: B passes them on, whole weeks and parts.
+        let dir = try makeTempDirectory("sync-adopt")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let a = PersistentUsageRepository(dbURL: dir.appendingPathComponent("a.sqlite"))
+        let b = PersistentUsageRepository(dbURL: dir.appendingPathComponent("b.sqlite"))
+        let old = MemorySyncFolder()
+        a.upsert([syncRecord("ancient", at: 1_770_000_000), syncRecord("older"), syncRecord("recent")])
+        try await syncOnce(a, as: "aa", through: old)
+        try await syncOnce(b, as: "bb", through: old)
+
+        let reinstalled = PersistentUsageRepository(dbURL: dir.appendingPathComponent("a2.sqlite"))
+        reinstalled.upsert([syncRecord("recent")])
+        let new = MemorySyncFolder()
+        for _ in 0..<2 {
+            try await syncOnce(reinstalled, as: "aa", through: new)
+            try await syncOnce(b, as: "bb", through: new)
+        }
+        #expect(requestIds(reinstalled) == ["ancient", "older", "recent"], "B should have handed A's history back")
+        #expect(requestIds(b) == ["ancient", "older", "recent"], "a record missing from a file must not be deleted")
+        let idleA = try await syncOnce(reinstalled, as: "aa", through: new)
+        let idleB = try await syncOnce(b, as: "bb", through: new)
+        #expect(idleA == 0 && idleB == 0, "the devices should settle")
+    }
+
+    @Test func syncRestoresRecordsLostWithoutARetraction() async throws {
+        // Rows gone from the database by anything but `deleteRecords` (here: a raw SQL delete, as an older
+        // app version would do) are read back instead of disappearing from the server.
+        let dir = try makeTempDirectory("sync-lost-rows")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("a.sqlite")
+        let a = PersistentUsageRepository(dbURL: url)
+        let folder = MemorySyncFolder()
+        a.upsert([syncRecord("one"), syncRecord("two")])
+        try await syncOnce(a, as: "aa", through: folder)
+        var db: OpaquePointer?
+        sqlite3_open(url.path, &db)
+        sqlite3_exec(db, "DELETE FROM usage_records", nil, nil, nil)
+        sqlite3_close(db)
+        a.upsert([syncRecord("three")])
+        try await syncOnce(a, as: "aa", through: folder)
+        #expect(requestIds(a) == ["one", "two", "three"], "lost rows should come back from the server")
+        // Usage recorded between reading and merging waits for the next sync; a clear there loses nothing.
+        let sync = UsageSync(folder: folder, repository: a, device: "aa")
+        let incoming = try await sync.fetch()
+        a.clear()
+        a.upsert([syncRecord("four")])
+        let outgoing = try sync.merge(incoming)
+        let uploaded = try await sync.publish(outgoing)
+        #expect(uploaded == 0, "a file must not be replaced without having been read back")
+        try await syncOnce(a, as: "aa", through: folder)
+        #expect(requestIds(a) == ["one", "two", "three", "four"], "a clear during a sync lost history")
+    }
+
+    private func asBackupRecords(_ records: [UsageRecord], in dir: URL) throws -> [UsageBackup.Record] {
+        let source = PersistentUsageRepository(dbURL: dir.appendingPathComponent("source-\(UUID().uuidString).sqlite"))
+        source.upsert(records)
+        return try source.exportBackup().records
+    }
+
+    @Test func importGivesFallbackPricedRecordsThisMacsPrice() async throws {
+        // An exporter without a price for the model (an older Windows exporter) wrote the $3 / $15 /
+        // $0.30 fallback cost. Imported, the record is this Mac's own and gets its price; a real cost
+        // and a model this Mac can't price either stay as they are.
+        let dir = try makeTempDirectory("import-reprice")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let records = try asBackupRecords([pricingRecord("fallback", model: "priced-here"), pricingRecord("reported", model: "priced-here", cost: 7), pricingRecord("unknown", model: "nowhere")], in: dir)
+        let repo = PersistentUsageRepository(dbURL: dir.appendingPathComponent("usage.sqlite"))
+        let store = UsageStore(repository: repo, registry: AdapterRegistry(adapters: [:]), widgetSummaryURL: nil)
+        store.setPricing(ModelPricing(tool: .codeX, model: "priced-here", inputPerMillion: 1, outputPerMillion: 2, cachePerMillion: 0.1))
+        let preview = BackupImportPreview(backup: UsageBackup(exportedAt: Date(), appVersion: nil, records: records, pricing: [], budgets: []), existingKeys: [])
+        let added = try await store.applyImport(preview, restoreSettings: false)
+        let costs = Dictionary(uniqueKeysWithValues: repo.all().map { ($0.requestId ?? "", NSDecimalNumber(decimal: $0.estimatedCost).doubleValue) })
+        #expect(added == 3, "all three records should be imported")
+        #expect(abs(costs["fallback"]! - 1.4) < 1e-9, "the fallback cost should use this Mac's price, got \(costs)")
+        #expect(costs["reported"] == 7 && abs(costs["unknown"]! - 5.1) < 1e-9, "other costs must not change, got \(costs)")
+    }
+
+    @Test func fallbackRepairUsesOnlyDefaultPrices() throws {
+        // The one-time repair re-prices with rows the user never changed; an edited row stays out.
+        var pricing = UsageStore.defaultPricing()
+        let opus = pricing.firstIndex { $0.tool == .claudeCode && $0.model == "claude-opus-5-5" }!
+        let atDefaults = UsageStore.modelsAtDefaultPrices(pricing)
+        #expect(atDefaults.contains("claude-opus-5-5") && atDefaults.contains("gpt-6-astra"), "unedited default rows count")
+        pricing[opus].outputPerMillion = 99
+        pricing.append(ModelPricing(tool: .codeX, model: "my-own-model", inputPerMillion: 1, outputPerMillion: 1, cachePerMillion: 1))
+        let after = UsageStore.modelsAtDefaultPrices(pricing)
+        #expect(!after.contains("claude-opus-5-5") && !after.contains("my-own-model") && after.contains("gpt-6-astra"), "edited and user-added rows are left out")
+    }
+
+    @Test func repricingLeavesMirroredRecordsAlone() async throws {
+        // Costs travel with synced records: the device they come from prices them.
+        let dir = try makeTempDirectory("reprice-mirrored")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let repo = PersistentUsageRepository(dbURL: dir.appendingPathComponent("usage.sqlite"))
+        repo.upsert([pricingRecord("own", model: "m1")])
+        try repo.mirrorRecords(try asBackupRecords([pricingRecord("theirs", model: "m1")], in: dir), device: "bb", adopting: [], deleting: [])
+        let store = UsageStore(repository: repo, registry: AdapterRegistry(adapters: [:]), widgetSummaryURL: nil)
+        store.setPricing(ModelPricing(tool: .codeX, model: "m1", inputPerMillion: 1, outputPerMillion: 2, cachePerMillion: 0.1))
+        _ = await store.repriceFallbackPricedRecords(previouslyPricedModels: nil)
+        let costs = Dictionary(uniqueKeysWithValues: repo.all().map { ($0.requestId ?? "", NSDecimalNumber(decimal: $0.estimatedCost).doubleValue) })
+        #expect(abs(costs["own"]! - 1.4) < 1e-9, "this Mac's record should be re-priced")
+        #expect(abs(costs["theirs"]! - 5.1) < 1e-9, "a mirrored record must keep its device's cost")
+    }
+
+    @Test func webDAVListingParsesNamesAndSizes() throws {
+        // Prefixes, absolute hrefs, escapes and a missing size all occur in the wild.
+        let xml = """
+        <?xml version="1.0" encoding="utf-8"?>
+        <D:multistatus xmlns:D="DAV:" xmlns:lp1="DAV:">
+          <D:response><D:href>/dav/TokenScope/</D:href><D:propstat><D:prop/><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>
+          <D:response><D:href>https://example.com/dav/TokenScope/a%20b.txt</D:href><D:propstat><D:prop><lp1:getcontentlength>42</lp1:getcontentlength></D:prop></D:propstat></D:response>
+          <D:response><D:href>/dav/TokenScope/c.txt</D:href></D:response>
+        </D:multistatus>
+        """
+        let items = WebDAVClient.parseListing(Data(xml.utf8)) ?? []
+        #expect(items.map(\.name) == ["TokenScope", "a b.txt", "c.txt"], "names mismatch")
+        #expect(items.map(\.size) == [nil, 42, nil], "sizes mismatch")
+        #expect(WebDAVClient.parseListing(Data("<html><br></html>".utf8)) == nil, "a web page is not a listing")
+        let file = SyncFile(device: "0a1b", week: 2943, revision: 7, digest: "ff00", byteCount: 1234)
+        #expect(SyncFile(name: file.name) == file, "file name round trip")
+        #expect((try? WebDAVClient(server: "https://me:secret@example.com/", folder: "", username: "", password: "")) == nil, "credentials in the address would be saved in the clear")
+        #expect((try? WebDAVClient(server: "example.com/dav", folder: "", username: "", password: "")) == nil, "an address needs a scheme")
+    }
+
     // MARK: - Full backup & restore
 
     /// Records that exercise every field: fractional timestamps, a Decimal cost, cache creation,
@@ -1515,4 +1818,19 @@ private func agyExec(_ path: String, _ sql: String) {
 
 private func agyInsert(_ path: String, idx: Int, _ generation: [UInt8]) {
     agyExec(path, "INSERT OR REPLACE INTO gen_metadata (idx, data) VALUES (\(idx), \(agyHex(generation)));")
+}
+
+/// A `SyncFolder` in memory.
+private actor MemorySyncFolder: SyncFolder {
+    var files: [String: Data] = [:]
+    var reads = 0
+
+    func set(_ name: String, _ data: Data) { files[name] = data }
+    func list() -> [(name: String, size: Int?)] { files.map { ($0.key, $0.value.count) } }
+    func read(_ name: String) -> Data? {
+        reads += 1
+        return files[name]
+    }
+    func write(_ name: String, _ data: Data) { files[name] = data }
+    func delete(_ name: String) { files[name] = nil }
 }

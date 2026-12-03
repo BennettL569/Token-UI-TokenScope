@@ -112,23 +112,25 @@ public final class PersistentUsageRepository: UsageCursorStore, @unchecked Senda
         lock.lock()
         defer { lock.unlock() }
         sqlite3_exec(db, "DELETE FROM usage_records", nil, nil, nil)
+        // Nothing of the sync folder is held any more, so the next sync reads it all again.
+        sqlite3_exec(db, "DELETE FROM synced_files", nil, nil, nil)
+        sqlite3_exec(db, "DELETE FROM retracted_records", nil, nil, nil)
     }
 
+    /// Deletes stale records this Mac collected, remembering their keys so a sync neither brings them
+    /// back nor leaves them on other devices. Mirrored records belong to another device, whose logs may
+    /// well have the same paths as the ones here, so they are never touched.
     public func deleteRecords(dedupeKeys: [String]) {
         guard !dedupeKeys.isEmpty else { return }
         lock.lock()
         defer { lock.unlock() }
-        var statement: OpaquePointer?
-        guard sqlite3_prepare_v2(db, "DELETE FROM usage_records WHERE dedupe_key = ?", -1, &statement, nil) == SQLITE_OK else { return }
-        defer { sqlite3_finalize(statement) }
-        sqlite3_exec(db, "BEGIN TRANSACTION", nil, nil, nil)
-        for key in dedupeKeys {
-            bind(statement, 1, key)
-            sqlite3_step(statement)
-            sqlite3_reset(statement)
-            sqlite3_clear_bindings(statement)
+        guard db != nil else { return }
+        try? inTransactionLocked {
+            for key in dedupeKeys {
+                try executeLocked("INSERT OR REPLACE INTO retracted_records (dedupe_key, timestamp) SELECT dedupe_key, timestamp FROM usage_records WHERE dedupe_key = ? AND sync_device IS NULL") { bind($0, 1, key) }
+                try executeLocked("DELETE FROM usage_records WHERE dedupe_key = ? AND sync_device IS NULL") { bind($0, 1, key) }
+            }
         }
-        sqlite3_exec(db, "COMMIT", nil, nil, nil)
     }
 
     public func clearRefreshCursors() {
@@ -290,28 +292,7 @@ public final class PersistentUsageRepository: UsageCursorStore, @unchecked Senda
         lock.lock()
         defer { lock.unlock() }
         guard db != nil else { throw RepositoryError.databaseUnavailable }
-        let records = try queryLocked("""
-            SELECT dedupe_key, id, source, account_id, api_key_hash, model, timestamp, input_tokens, output_tokens,
-                   cache_tokens, cache_creation_tokens, estimated_cost, request_id, raw_source
-            FROM usage_records ORDER BY timestamp, dedupe_key
-            """) { statement in
-            UsageBackup.Record(
-                dedupeKey: columnText(statement, 0) ?? "",
-                id: columnText(statement, 1) ?? "",
-                source: columnText(statement, 2) ?? "",
-                accountId: columnText(statement, 3) ?? "",
-                apiKeyHash: columnText(statement, 4) ?? "",
-                model: columnText(statement, 5) ?? "",
-                timestamp: sqlite3_column_double(statement, 6),
-                inputTokens: Int(sqlite3_column_int64(statement, 7)),
-                outputTokens: Int(sqlite3_column_int64(statement, 8)),
-                cacheTokens: Int(sqlite3_column_int64(statement, 9)),
-                cacheCreationTokens: Int(sqlite3_column_int64(statement, 10)),
-                estimatedCost: sqlite3_column_double(statement, 11),
-                requestId: columnText(statement, 12),
-                rawSource: columnText(statement, 13) ?? ""
-            )
-        }
+        let records = try queryLocked("SELECT \(Self.backupColumns) FROM usage_records ORDER BY timestamp, dedupe_key", backupRecord)
         let pricing = try queryLocked("SELECT tool, model, input_per_million, output_per_million, cache_per_million FROM model_pricing ORDER BY tool, model") { statement in
             UsageBackup.Pricing(
                 tool: columnText(statement, 0) ?? "",
@@ -325,6 +306,30 @@ public final class PersistentUsageRepository: UsageCursorStore, @unchecked Senda
             UsageBackup.Budget(period: columnText(statement, 0) ?? "", tokenLimit: Int(sqlite3_column_int64(statement, 1)), costLimit: sqlite3_column_double(statement, 2))
         }
         return UsageBackup(exportedAt: exportedAt, appVersion: appVersion, records: records, pricing: pricing, budgets: budgets)
+    }
+
+    private static let backupColumns = """
+        dedupe_key, id, source, account_id, api_key_hash, model, timestamp, input_tokens, output_tokens,
+        cache_tokens, cache_creation_tokens, estimated_cost, request_id, raw_source
+        """
+
+    private func backupRecord(_ statement: OpaquePointer?) -> UsageBackup.Record {
+        UsageBackup.Record(
+            dedupeKey: columnText(statement, 0) ?? "",
+            id: columnText(statement, 1) ?? "",
+            source: columnText(statement, 2) ?? "",
+            accountId: columnText(statement, 3) ?? "",
+            apiKeyHash: columnText(statement, 4) ?? "",
+            model: columnText(statement, 5) ?? "",
+            timestamp: sqlite3_column_double(statement, 6),
+            inputTokens: Int(sqlite3_column_int64(statement, 7)),
+            outputTokens: Int(sqlite3_column_int64(statement, 8)),
+            cacheTokens: Int(sqlite3_column_int64(statement, 9)),
+            cacheCreationTokens: Int(sqlite3_column_int64(statement, 10)),
+            estimatedCost: sqlite3_column_double(statement, 11),
+            requestId: columnText(statement, 12),
+            rawSource: columnText(statement, 13) ?? ""
+        )
     }
 
     public func allDedupeKeys() throws -> Set<String> {
@@ -354,21 +359,7 @@ public final class PersistentUsageRepository: UsageCursorStore, @unchecked Senda
         return try inTransactionLocked {
             var inserted = 0
             for record in records {
-                bind(statement, 1, record.dedupeKey)
-                bind(statement, 2, record.id)
-                bind(statement, 3, record.source)
-                bind(statement, 4, record.accountId)
-                bind(statement, 5, record.apiKeyHash)
-                bind(statement, 6, record.model)
-                sqlite3_bind_double(statement, 7, record.timestamp)
-                sqlite3_bind_int64(statement, 8, Int64(record.inputTokens))
-                sqlite3_bind_int64(statement, 9, Int64(record.outputTokens))
-                sqlite3_bind_int64(statement, 10, Int64(record.cacheTokens))
-                sqlite3_bind_int64(statement, 11, Int64(record.inputTokens + record.outputTokens + record.cacheTokens))
-                sqlite3_bind_double(statement, 12, record.estimatedCost)
-                if let requestId = record.requestId { bind(statement, 13, requestId) } else { sqlite3_bind_null(statement, 13) }
-                bind(statement, 14, record.rawSource)
-                sqlite3_bind_int64(statement, 15, Int64(record.cacheCreationTokens))
+                bindBackupRecord(statement, record)
                 guard sqlite3_step(statement) == SQLITE_DONE else { throw RepositoryError.sqlite(lastErrorMessage) }
                 inserted += Int(sqlite3_changes(db))
                 sqlite3_reset(statement)
@@ -376,6 +367,24 @@ public final class PersistentUsageRepository: UsageCursorStore, @unchecked Senda
             }
             return inserted
         }
+    }
+
+    private func bindBackupRecord(_ statement: OpaquePointer?, _ record: UsageBackup.Record) {
+        bind(statement, 1, record.dedupeKey)
+        bind(statement, 2, record.id)
+        bind(statement, 3, record.source)
+        bind(statement, 4, record.accountId)
+        bind(statement, 5, record.apiKeyHash)
+        bind(statement, 6, record.model)
+        sqlite3_bind_double(statement, 7, record.timestamp)
+        sqlite3_bind_int64(statement, 8, Int64(record.inputTokens))
+        sqlite3_bind_int64(statement, 9, Int64(record.outputTokens))
+        sqlite3_bind_int64(statement, 10, Int64(record.cacheTokens))
+        sqlite3_bind_int64(statement, 11, Int64(record.inputTokens + record.outputTokens + record.cacheTokens))
+        sqlite3_bind_double(statement, 12, record.estimatedCost)
+        if let requestId = record.requestId { bind(statement, 13, requestId) } else { sqlite3_bind_null(statement, 13) }
+        bind(statement, 14, record.rawSource)
+        sqlite3_bind_int64(statement, 15, Int64(record.cacheCreationTokens))
     }
 
     /// Writes a backup's pricing rows (replacing the same tool + model) and budget rules (replacing
@@ -422,16 +431,122 @@ public final class PersistentUsageRepository: UsageCursorStore, @unchecked Senda
         }
     }
 
+    // MARK: - Sync (see `UsageSync`)
+
+    /// The other devices' sync files whose records this database holds.
+    public func syncedFileNames() throws -> Set<String> {
+        lock.lock()
+        defer { lock.unlock() }
+        guard db != nil else { throw RepositoryError.databaseUnavailable }
+        return Set(try queryLocked("SELECT name FROM synced_files") { columnText($0, 0) ?? "" })
+    }
+
+    public func setSyncedFileNames(_ names: Set<String>) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        guard db != nil else { throw RepositoryError.databaseUnavailable }
+        try inTransactionLocked {
+            try executeLocked("DELETE FROM synced_files") { _ in }
+            for name in names { try executeLocked("INSERT INTO synced_files (name) VALUES (?)") { bind($0, 1, name) } }
+        }
+    }
+
+    /// Every record, oldest first, with the device it was mirrored from (nil for this Mac's own), and
+    /// the records `deleteRecords` removed that haven't come back since.
+    public func recordsForSync() throws -> (records: [(record: UsageBackup.Record, device: String?)], retracted: [(key: String, timestamp: Double)]) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard db != nil else { throw RepositoryError.databaseUnavailable }
+        let records = try queryLocked("SELECT \(Self.backupColumns), sync_device FROM usage_records ORDER BY timestamp, dedupe_key") { (record: backupRecord($0), device: columnText($0, 14)) }
+        let retracted = try queryLocked("""
+            SELECT dedupe_key, timestamp FROM retracted_records
+            WHERE dedupe_key NOT IN (SELECT dedupe_key FROM usage_records WHERE sync_device IS NULL) ORDER BY dedupe_key
+            """) { (key: columnText($0, 0) ?? "", timestamp: sqlite3_column_double($0, 1)) }
+        return (records, retracted)
+    }
+
+    /// Keys of every record mirrored from another device.
+    public func mirroredKeys() throws -> Set<String> {
+        lock.lock()
+        defer { lock.unlock() }
+        guard db != nil else { throw RepositoryError.databaseUnavailable }
+        return Set(try queryLocked("SELECT dedupe_key FROM usage_records WHERE sync_device IS NOT NULL") { columnText($0, 0) ?? "" })
+    }
+
+    /// Dedupe keys and timestamps of the records mirrored from `device`.
+    public func mirroredRecords(device: String) throws -> [String: Double] {
+        lock.lock()
+        defer { lock.unlock() }
+        guard db != nil else { throw RepositoryError.databaseUnavailable }
+        let rows = try queryLocked("SELECT dedupe_key, timestamp FROM usage_records WHERE sync_device = ?", bindings: { bind($0, 1, device) }) { (columnText($0, 0) ?? "", sqlite3_column_double($0, 1)) }
+        return Dictionary(uniqueKeysWithValues: rows)
+    }
+
+    /// Stores another device's published records, updating the copies mirrored earlier. Of the records
+    /// mirrored from it before, those in `adopting` become this Mac's own and those in `deleting` are
+    /// removed. Records of this Mac, or of a third device, are never changed. All-or-nothing.
+    public func mirrorRecords(_ records: [UsageBackup.Record], device: String, adopting: Set<String>, deleting: Set<String>) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        guard db != nil else { throw RepositoryError.databaseUnavailable }
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, """
+            INSERT INTO usage_records (
+                dedupe_key, id, source, account_id, api_key_hash, model, timestamp,
+                input_tokens, output_tokens, cache_tokens, total_tokens, estimated_cost,
+                request_id, raw_source, cache_creation_tokens, sync_device
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(dedupe_key) DO UPDATE SET
+                source=excluded.source,
+                account_id=excluded.account_id,
+                api_key_hash=excluded.api_key_hash,
+                model=excluded.model,
+                timestamp=excluded.timestamp,
+                input_tokens=excluded.input_tokens,
+                output_tokens=excluded.output_tokens,
+                cache_tokens=excluded.cache_tokens,
+                total_tokens=excluded.total_tokens,
+                estimated_cost=excluded.estimated_cost,
+                request_id=excluded.request_id,
+                raw_source=excluded.raw_source,
+                cache_creation_tokens=excluded.cache_creation_tokens
+            WHERE usage_records.sync_device = excluded.sync_device
+            """, -1, &statement, nil) == SQLITE_OK else { throw RepositoryError.sqlite(lastErrorMessage) }
+        defer { sqlite3_finalize(statement) }
+        try inTransactionLocked {
+            for record in records {
+                bindBackupRecord(statement, record)
+                bind(statement, 16, device)
+                guard sqlite3_step(statement) == SQLITE_DONE else { throw RepositoryError.sqlite(lastErrorMessage) }
+                sqlite3_reset(statement)
+                sqlite3_clear_bindings(statement)
+            }
+            for key in adopting {
+                try executeLocked("UPDATE usage_records SET sync_device = NULL WHERE dedupe_key = ? AND sync_device = ?") {
+                    bind($0, 1, key)
+                    bind($0, 2, device)
+                }
+            }
+            for key in deleting {
+                try executeLocked("DELETE FROM usage_records WHERE dedupe_key = ? AND sync_device = ?") {
+                    bind($0, 1, key)
+                    bind($0, 2, device)
+                }
+            }
+        }
+    }
+
     private var lastErrorMessage: String {
         db.map { String(cString: sqlite3_errmsg($0)) } ?? "database unavailable"
     }
 
     /// Runs a query and maps every row, throwing instead of returning a partial result if any step
     /// fails. Caller holds `lock`.
-    private func queryLocked<T>(_ sql: String, _ row: (OpaquePointer?) -> T) throws -> [T] {
+    private func queryLocked<T>(_ sql: String, bindings: (OpaquePointer?) -> Void = { _ in }, _ row: (OpaquePointer?) -> T) throws -> [T] {
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { throw RepositoryError.sqlite(lastErrorMessage) }
         defer { sqlite3_finalize(statement) }
+        bindings(statement)
         var rows: [T] = []
         while true {
             switch sqlite3_step(statement) {
@@ -495,6 +610,10 @@ public final class PersistentUsageRepository: UsageCursorStore, @unchecked Senda
         // Migration for databases created before cache_creation_tokens existed. The ALTER fails
         // harmlessly (and is ignored) once the column is present.
         sqlite3_exec(db, "ALTER TABLE usage_records ADD COLUMN cache_creation_tokens INTEGER NOT NULL DEFAULT 0", nil, nil, nil)
+        // The device a record was mirrored from (`UsageSync`); NULL for this Mac's own records.
+        sqlite3_exec(db, "ALTER TABLE usage_records ADD COLUMN sync_device TEXT", nil, nil, nil)
+        sqlite3_exec(db, "CREATE TABLE IF NOT EXISTS synced_files (name TEXT PRIMARY KEY)", nil, nil, nil)
+        sqlite3_exec(db, "CREATE TABLE IF NOT EXISTS retracted_records (dedupe_key TEXT PRIMARY KEY, timestamp REAL NOT NULL)", nil, nil, nil)
         sqlite3_exec(db, "CREATE INDEX IF NOT EXISTS idx_usage_source_time ON usage_records(source, timestamp)", nil, nil, nil)
         sqlite3_exec(db, "CREATE INDEX IF NOT EXISTS idx_usage_account ON usage_records(account_id)", nil, nil, nil)
         sqlite3_exec(db, "CREATE INDEX IF NOT EXISTS idx_usage_model ON usage_records(model)", nil, nil, nil)

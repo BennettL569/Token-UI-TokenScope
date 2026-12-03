@@ -15,6 +15,7 @@ struct RootView: View {
         case pricing = "Pricing"
         case budgets = "Budgets"
         case export = "Export"
+        case sync = "Sync"
         case settings = "Settings"
         case widgets = "Widgets"
         var id: String { rawValue }
@@ -28,6 +29,7 @@ struct RootView: View {
             case .pricing: return language.select("Pricing", "定价")
             case .budgets: return language.select("Budgets", "预算")
             case .export: return language.select("Export", "导出")
+            case .sync: return language.select("Sync", "同步")
             case .settings: return language.select("Settings", "设置")
             case .widgets: return language.select("Widgets", "小组件")
             }
@@ -67,6 +69,7 @@ struct RootView: View {
         case .pricing: PricingView()
         case .budgets: BudgetsView()
         case .export: ExportView()
+        case .sync: SyncView()
         case .settings: SettingsView()
         case .widgets: WidgetGuideView()
         }
@@ -81,6 +84,7 @@ struct RootView: View {
         case .pricing: "dollarsign.circle"
         case .budgets: "speedometer"
         case .export: "square.and.arrow.up"
+        case .sync: "arrow.triangle.2.circlepath.icloud"
         case .settings: "gearshape"
         case .widgets: "rectangle.grid.2x2"
         }

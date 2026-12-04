@@ -45,27 +45,42 @@ public enum Zstd {
 
     /// Decodes the frame that starts at `offset`.
     public static func decodeFrame(_ input: [UInt8], at offset: Int) throws -> Frame {
-        try input.withUnsafeBufferPointer { buffer in
-            var reader = FrameReader(input: buffer, position: offset)
-            return try reader.decodeFrame()
-        }
+        try input.withUnsafeBufferPointer { try decodeFrame($0, at: offset) }
+    }
+
+    static func decodeFrame(_ input: UnsafeBufferPointer<UInt8>, at offset: Int) throws -> Frame {
+        var reader = FrameReader(input: input, position: offset)
+        return try reader.decodeFrame()
     }
 
     /// Decodes a whole buffer of concatenated frames. Unlike `decodeFrame`, an incomplete final frame
     /// is an error here (`.truncated`), so this is for complete files.
     public static func decompress(_ input: [UInt8]) throws -> [UInt8] {
+        try input.withUnsafeBufferPointer { try decompress($0) }
+    }
+
+    /// `decompress` reading straight from `data`, so a memory-mapped file is never copied: Codex
+    /// rollouts run to hundreds of MiB.
+    public static func decompressBytes(_ data: Data) throws -> [UInt8] {
+        try data.withUnsafeBytes { try decompress($0.bindMemory(to: UInt8.self)) }
+    }
+
+    public static func decompress(_ data: Data) throws -> Data {
+        Data(try decompressBytes(data))
+    }
+
+    static func decompress(_ input: UnsafeBufferPointer<UInt8>) throws -> [UInt8] {
         var output: [UInt8] = []
         var offset = 0
         while offset < input.count {
             let frame = try decodeFrame(input, at: offset)
-            if let content = frame.content { output.append(contentsOf: content) }
+            if let content = frame.content {
+                // A one-frame file (Codex) hands over its buffer instead of copying it.
+                if output.isEmpty { output = content } else { output.append(contentsOf: content) }
+            }
             offset = frame.end
         }
         return output
-    }
-
-    public static func decompress(_ data: Data) throws -> Data {
-        Data(try decompress([UInt8](data)))
     }
 
     /// Whether `input` starts a zstd or skippable frame at `offset` (a cheap magic-number check).

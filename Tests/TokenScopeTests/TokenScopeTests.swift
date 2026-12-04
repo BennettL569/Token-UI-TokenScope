@@ -1251,6 +1251,152 @@ struct TokenScopeTests {
         #expect(live?.rawSource == "/Users/me/.codex/sessions/2026/06/06/rollout-A.jsonl")
     }
 
+    @Test func codexKeyIgnoresTheZstSuffix() {
+        // Codex 0.173+ compresses a cold session's rollout-A.jsonl into rollout-A.jsonl.zst; its
+        // events must keep the keys they were stored under.
+        let plain = LocalUsageParser.parseCodexLine(codexTokenLine, filePath: "/Users/me/.codex/sessions/2026/06/06/rollout-A.jsonl", pricing: [])
+        let compressed = LocalUsageParser.parseCodexLine(codexTokenLine, filePath: "/Users/me/.codex/sessions/2026/06/06/rollout-A.jsonl.zst", pricing: [])
+        #expect(plain != nil)
+        #expect(plain?.dedupeKey == compressed?.dedupeKey)
+        #expect(compressed?.rawSource == "/Users/me/.codex/sessions/2026/06/06/rollout-A.jsonl.zst")
+        #expect(CodexDedupeKey.migratedRequestId("/old/rollout-A.jsonl.zst#1#2#3#4", rawSource: "/old/rollout-A.jsonl.zst") == "rollout-A.jsonl#1#2#3#4")
+    }
+
+    @Test func codexAdapterReadsCompressedSessionsOnce() async throws {
+        let turnContext = #"{"timestamp":"2026-06-13T16:45:32.000Z","type":"turn_context","payload":{"turn_id":"t1","model":"gpt-5.5"}}"#
+        let tokenA = #"{"timestamp":"2026-06-13T16:45:40.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":17,"cached_input_tokens":7,"output_tokens":3,"total_tokens":20}}}}"#
+        let tokenB = #"{"timestamp":"2026-06-13T16:46:10.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":25,"cached_input_tokens":5,"output_tokens":4,"total_tokens":29}}}}"#
+        let dir = try makeTempDirectory("codex-zst")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let sessions = dir.appendingPathComponent("sessions", isDirectory: true)
+        try FileManager.default.createDirectory(at: sessions, withIntermediateDirectories: true)
+        let plain = sessions.appendingPathComponent("rollout-A.jsonl")
+        let compressed = sessions.appendingPathComponent("rollout-A.jsonl.zst")
+        let adapter = try #require(AdapterRegistry.defaultAdapters()[.codeX])
+        let source = UsageSource(tool: .codeX, name: "Codex Test", accountId: "acc", apiKeyIdentity: "id", localLogPath: sessions.path)
+        let repo = PersistentUsageRepository(dbURL: dir.appendingPathComponent("usage.sqlite"))
+
+        // Read while the session is live.
+        try (turnContext + "\n" + tokenA + "\n").write(to: plain, atomically: true, encoding: .utf8)
+        let live = try await adapter.scan(source: source, pricing: [], cursorStore: repo, fullScan: false)
+        repo.upsert(live.records)
+        #expect(live.records.count == 1)
+
+        // Token B is appended, then Codex compresses the file before the next pass: reading resumes
+        // where the .jsonl left off, with its model.
+        let whole = turnContext + "\n" + tokenA + "\n" + tokenB + "\n"
+        try Data(storedZstdFrame(whole)).write(to: compressed)
+        try FileManager.default.removeItem(at: plain)
+        let resumed = try await adapter.scan(source: source, pricing: [], cursorStore: repo, fullScan: false)
+        repo.upsert(resumed.records)
+        #expect(resumed.records.map(\.inputTokens) == [20], "the compressed log should resume after its predecessor's cursor")
+        #expect(resumed.records.first?.model == "gpt-5.5")
+        #expect(resumed.records.first?.requestId?.hasPrefix("rollout-A.jsonl#") == true)
+        #expect(resumed.fullyReadFiles.isEmpty)
+
+        // A compressed log never grows, so it isn't decompressed again.
+        let again = try await adapter.scan(source: source, pricing: [], cursorStore: repo, fullScan: false)
+        #expect(again.records.isEmpty)
+
+        // A rebuild clears the cursors, but the stored records show the session is in: the compressed
+        // log (which Codex may have rewritten) is only marked read.
+        repo.clearRefreshCursors()
+        let rebuild = try await adapter.scan(source: source, pricing: [], cursorStore: repo, fullScan: true)
+        #expect(rebuild.records.isEmpty)
+        #expect(rebuild.fullyReadFiles.isEmpty)
+        #expect(repo.refreshCursor(source: .codeX, rawSource: compressed.path) != nil)
+
+        // Never seen before (a fresh database): read whole, with the keys the .jsonl gave.
+        let fresh = PersistentUsageRepository(dbURL: dir.appendingPathComponent("fresh.sqlite"))
+        let first = try await adapter.scan(source: source, pricing: [], cursorStore: fresh, fullScan: false)
+        #expect(first.records.count == 2)
+        #expect(Set(first.records.map(\.dedupeKey)) == Set(repo.all().map(\.dedupeKey)))
+        #expect(first.records.allSatisfy { $0.model == "gpt-5.5" })
+        #expect(first.fullyReadFiles[compressed.path] != nil)
+
+        // A damaged file is skipped, not fatal, and keeps no cursor so it's tried again.
+        let damaged = sessions.appendingPathComponent("rollout-B.jsonl.zst")
+        try Data(storedZstdFrame(whole).dropLast(5)).write(to: damaged)
+        let withDamage = try await adapter.scan(source: source, pricing: [], cursorStore: fresh, fullScan: false)
+        #expect(withDamage.records.isEmpty)
+        #expect(fresh.refreshCursor(source: .codeX, rawSource: damaged.path) == nil)
+    }
+
+    // A fork made at forkSession's time; parentTurn predates it, ownTurn follows it.
+    private let forkSession = "019f3ed8-0000-7000-8000-000000000b01"
+    private let parentSession = "019f3c00-0000-7000-8000-000000000a01"
+    private let parentTurn = "019f3c00-1000-7000-8000-000000000a02"
+    private let ownTurn = "019f3ed8-1000-7000-8000-000000000001"
+
+    private func codexRecord(session: String, at timestamp: Date, input: Int, output: Int = 10, cache: Int = 0) -> UsageRecord {
+        let path = "/Users/me/.codex/sessions/2026/07/08/rollout-2026-07-08T07-09-31-\(session).jsonl"
+        return UsageRecord(source: .codeX, accountId: "Codex Local", apiKeyHash: "local-codex", model: "gpt-5.5", timestamp: timestamp, inputTokens: input, outputTokens: output, cacheTokens: cache, requestId: CodexDedupeKey.requestId(filePath: path, timestamp: timestamp, input: input, output: output, cache: cache), rawSource: path)
+    }
+
+    @Test func codexForkTurnsAreKnownByTheirIds() {
+        #expect(CodexFork.uuidV7Milliseconds(forkSession) == 0x019f3ed80000)
+        #expect(CodexFork.uuidV7Milliseconds("9b2c3f4e-1a2b-4c3d-8e9f-0a1b2c3d4e5f") == nil)
+        #expect(CodexFork.uuidV7Milliseconds("019f3ed8x0964-7ac3-8809-511eca276756") == nil)
+        let log = "/x/sessions/2026/07/08/rollout-2026-07-08T07-09-31-\(forkSession).jsonl.zst"
+        #expect(CodexFork.isInheritedTurn(turnId: parentTurn, logPath: log))
+        #expect(!CodexFork.isInheritedTurn(turnId: ownTurn, logPath: log))
+        #expect(!CodexFork.isInheritedTurn(turnId: parentTurn, logPath: "/tmp/codex.jsonl"))
+        #expect(!CodexFork.isInheritedTurn(turnId: nil, logPath: log))
+    }
+
+    @Test func codexAdapterSkipsAForksCopyOfItsParent() async throws {
+        let dir = try makeTempDirectory("codex-fork")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let log = dir.appendingPathComponent("rollout-2026-07-08T07-09-31-\(forkSession).jsonl")
+        let lines = [
+            #"{"timestamp":"2026-07-07T23:09:31.009Z","type":"session_meta","payload":{"id":"\#(forkSession)","forked_from_id":"\#(parentSession)"}}"#,
+            #"{"timestamp":"2026-07-07T23:09:31.010Z","type":"turn_context","payload":{"turn_id":"\#(parentTurn)","model":"gpt-5.4"}}"#,
+            #"{"timestamp":"2026-07-07T23:09:31.011Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":900,"cached_input_tokens":0,"output_tokens":9}}}}"#,
+            #"{"timestamp":"2026-07-07T23:09:40.000Z","type":"turn_context","payload":{"turn_id":"\#(ownTurn)","model":"gpt-5.5"}}"#,
+            #"{"timestamp":"2026-07-07T23:09:44.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":40,"cached_input_tokens":10,"output_tokens":4}}}}"#
+        ]
+        try (lines.joined(separator: "\n") + "\n").write(to: log, atomically: true, encoding: .utf8)
+        let adapter = try #require(AdapterRegistry.defaultAdapters()[.codeX])
+        let source = UsageSource(tool: .codeX, name: "Codex Test", accountId: "acc", apiKeyIdentity: "id", localLogPath: log.path)
+        let records = try await adapter.refresh(source: source, pricing: [], cursorStore: nil, fullScan: true)
+        #expect(records.map(\.inputTokens) == [30], "only the fork's own usage counts")
+        #expect(records.first?.model == "gpt-5.5")
+    }
+
+    @Test func storeRemovesStoredCodexForkCopiesAfterASnapshot() async throws {
+        let created = Date(timeIntervalSince1970: TimeInterval(try #require(CodexFork.uuidV7Milliseconds(forkSession))) / 1000)
+        let parentEvent = codexRecord(session: parentSession, at: created.addingTimeInterval(-3600), input: 900, output: 9, cache: 120)
+        let copy = codexRecord(session: forkSession, at: created.addingTimeInterval(0.004), input: 900, output: 9, cache: 120)
+        let own = codexRecord(session: forkSession, at: created.addingTimeInterval(6), input: 30, output: 4, cache: 10)
+        let lateRepeat = codexRecord(session: forkSession, at: created.addingTimeInterval(30), input: 900, output: 9, cache: 120)
+        let unrelatedEarly = codexRecord(session: forkSession, at: created.addingTimeInterval(0.5), input: 31, output: 4, cache: 10)
+        #expect(CodexFork.copiedRecordKeys(in: [parentEvent, copy, own, lateRepeat, unrelatedEarly]) == [copy.dedupeKey])
+        #expect(CodexFork.copiedRecordKeys(in: [copy, own]).isEmpty)
+
+        let dir = try makeTempDirectory("codex-fork-store")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let repo = PersistentUsageRepository(dbURL: dir.appendingPathComponent("usage.sqlite"))
+        repo.upsert([parentEvent, copy, own])
+        let store = UsageStore(repository: repo, registry: AdapterRegistry(adapters: [:]), widgetSummaryURL: nil)
+        #expect(await store.removeStoredCodexForkCopies())
+        #expect(Set(repo.all().map(\.dedupeKey)) == [parentEvent.dedupeKey, own.dedupeKey])
+        #expect(store.records.count == 2)
+        #expect(SafetyBackups.list(for: repo).count == 1)
+        #expect(await store.removeStoredCodexForkCopies())
+        #expect(SafetyBackups.list(for: repo).count == 1)
+
+        // A backup made before the fix brings the copy (and a new fork with its own copy) back: both stay out.
+        let laterFork = "019f4000-0000-7000-8000-000000000002"
+        let laterCreated = Date(timeIntervalSince1970: TimeInterval(try #require(CodexFork.uuidV7Milliseconds(laterFork))) / 1000)
+        let laterCopy = codexRecord(session: laterFork, at: laterCreated.addingTimeInterval(0.01), input: 30, output: 4, cache: 10)
+        let laterOwn = codexRecord(session: laterFork, at: laterCreated.addingTimeInterval(9), input: 77, output: 7, cache: 0)
+        let backup = try asBackupRecords([parentEvent, copy, own, laterCopy, laterOwn], in: dir)
+        let preview = BackupImportPreview(backup: UsageBackup(exportedAt: Date(), appVersion: nil, records: backup, pricing: [], budgets: []), existingKeys: try repo.allDedupeKeys())
+        let added = try await store.applyImport(preview, restoreSettings: false)
+        #expect(added == 1)
+        #expect(Set(repo.all().map(\.dedupeKey)) == [parentEvent.dedupeKey, own.dedupeKey, laterOwn.dedupeKey])
+    }
+
     @Test func codexKeyMigrationCollapsesArchivedDuplicates() throws {
         let dir = try makeTempDirectory("codex-migration")
         defer { try? FileManager.default.removeItem(at: dir) }

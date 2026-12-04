@@ -1,11 +1,24 @@
 import Foundation
 
 public enum LocalUsageParser {
+    /// Whether `line` contains `marker`, compared byte by byte. The parsers' cheap gates run on every
+    /// line of gigabytes of logs, some lines megabytes long (Codex keeps screenshots inline), and
+    /// Foundation's `String.contains` was most of the time spent on them.
+    static func has(_ line: String, _ marker: String) -> Bool {
+        let found = line.utf8.withContiguousStorageIfAvailable { haystack -> Bool in
+            marker.utf8.withContiguousStorageIfAvailable { needle -> Bool in
+                guard haystack.count >= needle.count else { return false }
+                return memmem(haystack.baseAddress, haystack.count, needle.baseAddress, needle.count) != nil
+            } ?? line.contains(marker)
+        }
+        return found ?? line.contains(marker)
+    }
+
     public static func parseClaudeLine(_ line: String, filePath: String, pricing: [ModelPricing]) -> UsageRecord? {
         // Cheap substring gate before the expensive JSON parse: a usage-bearing line is an
         // assistant message and always contains both markers, so anything missing them cannot
         // produce a record. This skips full JSONSerialization on the bulk of the log.
-        guard line.contains("assistant"), line.contains("usage") else { return nil }
+        guard has(line, "assistant"), has(line, "usage") else { return nil }
         guard let object = parseJSONObject(line),
               string(object["type"]) == "assistant",
               let message = object["message"] as? [String: Any],
@@ -39,18 +52,24 @@ public enum LocalUsageParser {
     /// for a `turn_context` line, else `nil`, so the adapter can use it as both a model-state
     /// updater and a cheap "is this a turn_context" gate.
     public static func codexModel(fromLine line: String) -> String? {
-        guard line.contains("turn_context") else { return nil }
+        codexTurnContext(fromLine: line)?.model
+    }
+
+    /// A `turn_context` line's model and turn id (either may be missing); nil for any other line.
+    /// The turn id tells a fork's copy of its parent's turn from its own (`CodexFork`).
+    public static func codexTurnContext(fromLine line: String) -> (model: String?, turnId: String?)? {
+        guard has(line, "turn_context") else { return nil }
         guard let object = parseJSONObject(line),
               string(object["type"]) == "turn_context",
               let payload = object["payload"] as? [String: Any] else { return nil }
-        return string(payload["model"])
+        return (string(payload["model"]), string(payload["turn_id"]))
     }
 
     public static func parseCodexLine(_ line: String, filePath: String, pricing: [ModelPricing], model: String? = nil) -> UsageRecord? {
         // Cheap substring gate: only `token_count` events carry usage, and they are a small
         // fraction of the (very large) Codex rollout logs. Skipping the JSON parse for every
         // other line is the single biggest win when rescanning gigabytes of sessions.
-        guard line.contains("token_count") else { return nil }
+        guard has(line, "token_count") else { return nil }
         guard let object = parseJSONObject(line),
               string(object["type"]) == "event_msg",
               let payload = object["payload"] as? [String: Any],
@@ -84,7 +103,7 @@ public enum LocalUsageParser {
     public static func parseOpenClawLine(_ line: String, filePath: String, pricing: [ModelPricing]) -> UsageRecord? {
         // Cheap substring gate before the full JSON parse: a record always comes from a line
         // carrying a `usage` object (directly or inside `messagesSnapshot`).
-        guard line.contains("usage") else { return nil }
+        guard has(line, "usage") else { return nil }
         guard let object = parseJSONObject(line) else { return nil }
         var message = object["message"] as? [String: Any]
         if message == nil, let data = object["data"] as? [String: Any], let snapshot = data["messagesSnapshot"] as? [[String: Any]] {
@@ -157,7 +176,7 @@ public enum LocalUsageParser {
     /// cache out of input into the app's disjoint buckets — otherwise cache is double-counted.
     public static func parseZCodeLine(_ line: String, filePath: String, pricing: [ModelPricing]) -> UsageRecord? {
         // Cheap substring gate before the (large) JSON parse: only model_io lines carry usage.
-        guard line.contains("model_io"), line.contains("usage") else { return nil }
+        guard has(line, "model_io"), has(line, "usage") else { return nil }
         guard let object = parseJSONObject(line),
               string(object["type"]) == "model_io",
               let response = object["response"] as? [String: Any],
@@ -379,6 +398,10 @@ public struct LocalJSONLUsageAdapter: UsageAdapter {
     /// so the adapter remembers the latest `model` here. Reset to empty at the start of each file.
     public struct LineContext: Sendable {
         public var model: String?
+        /// Codex: the current turn is a fork's copy of its parent's turn, whose usage the parent's
+        /// own log already holds (`CodexFork`). Not persisted: the copies are written all at once
+        /// when the fork is made, so a later incremental read starts past them.
+        public var inheritedTurn = false
         public init() {}
     }
     public typealias StatefulParser = @Sendable (_ line: String, _ filePath: String, _ pricing: [ModelPricing], _ context: inout LineContext) -> UsageRecord?
@@ -416,7 +439,12 @@ public struct LocalJSONLUsageAdapter: UsageAdapter {
         let paths = FileDiscovery.expand(paths: source.localLogPath.isEmpty ? defaultGlobPatterns : [source.localLogPath])
         var records: [UsageRecord] = []
         var fullyReadFiles: [String: Int64] = [:]
+        var ingestedNames: Set<String>?
         for path in paths {
+            if path.hasSuffix(".zst") {
+                scanCompressed(path: path, pricing: pricing, cursorStore: cursorStore, fullScan: fullScan, ingestedNames: &ingestedNames, records: &records, fullyReadFiles: &fullyReadFiles)
+                continue
+            }
             guard let stream = InputStream(fileAtPath: path) else { continue }
             stream.open()
             defer { stream.close() }
@@ -441,6 +469,65 @@ public struct LocalJSONLUsageAdapter: UsageAdapter {
             }
         }
         return AdapterScanResult(records: records, fullyReadFiles: fullyReadFiles)
+    }
+
+    /// A zstd-compressed log (`*.jsonl.zst`). Codex (0.173+) compresses a session once it goes cold,
+    /// replacing `X.jsonl` with `X.jsonl.zst` — the same bytes, written once and never appended to.
+    /// So a compressed log is read once:
+    ///  • with a cursor of its own it has been read already (if its size still matches);
+    ///  • with a cursor left by its uncompressed predecessor, reading resumes there, exactly as if
+    ///    the file had stayed `X.jsonl`;
+    ///  • if this Mac already stores records from a log of that name (a full rebuild clears cursors;
+    ///    Codex moves sessions to archived_sessions/), it is only marked read. Codex rewrote older
+    ///    logs when it moved them to its paginated format — dropping `turn_context` lines and
+    ///    giving a forked session's events one timestamp — so reparsing those would replace stored
+    ///    models with "codex" and store the fork's events again under new keys;
+    ///  • otherwise it is read whole.
+    /// A file that fails to decode is skipped without a cursor and retried on the next pass.
+    private func scanCompressed(path: String, pricing: [ModelPricing], cursorStore: UsageCursorStore?, fullScan: Bool, ingestedNames: inout Set<String>?, records: inout [UsageRecord], fullyReadFiles: inout [String: Int64]) {
+        guard let fileSize = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? NSNumber)?.int64Value else { return }
+        var resume: (offset: Int64, model: String?)?
+        if !fullScan, let cursorStore {
+            if let cursor = cursorStore.refreshCursor(source: tool, rawSource: path) {
+                if Int64(cursor) == fileSize { return }
+            } else {
+                let predecessor = String(path.dropLast(4))
+                if let cursor = cursorStore.refreshCursor(source: tool, rawSource: predecessor) {
+                    resume = (Int64(cursor), cursorStore.refreshCursorModel(source: tool, rawSource: predecessor))
+                }
+            }
+        }
+        if resume == nil, let cursorStore {
+            if ingestedNames == nil { ingestedNames = cursorStore.ingestedLogNames(source: tool) }
+            if ingestedNames?.contains(Self.uncompressedName(of: path)) == true {
+                cursorStore.setRefreshCursor(source: tool, rawSource: path, position: Double(fileSize))
+                return
+            }
+        }
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: path), options: .alwaysMapped),
+              Int64(data.count) == fileSize,
+              let content = try? Zstd.decompressBytes(data) else { return }
+        var context = LineContext()
+        context.model = resume?.model
+        content.withUnsafeBufferPointer { bytes in
+            var start = Int(clamping: max(0, resume?.offset ?? 0))
+            while start < bytes.count {
+                let end = bytes[start...].firstIndex(of: 0x0A) ?? bytes.count
+                if end > start {
+                    let line = String(decoding: UnsafeBufferPointer(rebasing: bytes[start..<end]), as: UTF8.self)
+                    if let record = parser(line, path, pricing, &context) { records.append(record) }
+                }
+                start = end + 1
+            }
+        }
+        cursorStore?.setRefreshCursor(source: tool, rawSource: path, position: Double(fileSize))
+        if resume == nil { fullyReadFiles[path] = fileSize }
+    }
+
+    /// A log's file name without the `.zst` its compressed form adds.
+    public static func uncompressedName(of path: String) -> String {
+        let name = (path as NSString).lastPathComponent
+        return name.hasSuffix(".zst") ? String(name.dropLast(4)) : name
     }
 
     private func skipBytes(_ count: Int64, in stream: InputStream) {
@@ -493,7 +580,7 @@ public enum FileDiscovery {
         return enumerateFiles(root: dir, extensions: [ext], limit: limit, recursive: false)
     }
 
-    private static func enumerateFiles(root: String, extensions: [String] = [".jsonl", ".json", ".db", ".sqlite", ".sqlite3"], limit: Int, recursive: Bool = true) -> [String] {
+    private static func enumerateFiles(root: String, extensions: [String] = [".jsonl", ".jsonl.zst", ".json", ".db", ".sqlite", ".sqlite3"], limit: Int, recursive: Bool = true) -> [String] {
         guard FileManager.default.fileExists(atPath: root) else { return [] }
         var results: [String] = []
         // Collect past `limit` (bounded against a pathological tree) so that, when truncating, we
@@ -532,8 +619,13 @@ public enum FileDiscovery {
 
 final class LineReader {
     private let stream: InputStream
-    private var buffer = Data()
+    private var buffer: [UInt8] = []
+    /// Where the unconsumed bytes start in `buffer`, and how many of them are already known to hold
+    /// no newline — so a line spanning many reads is scanned once, not once per read.
+    private var start = 0
+    private var scanned = 0
     private var eof = false
+    private var chunk = [UInt8](repeating: 0, count: 64 * 1024)
     /// Bytes pulled from the stream, and whether a read failed — a failed read otherwise looks
     /// just like end of file, so these tell the caller whether it really saw the whole file.
     private(set) var bytesRead: Int64 = 0
@@ -546,21 +638,29 @@ final class LineReader {
     /// after the bad one while the file still looked fully read.
     func nextLine() -> String? {
         while true {
-            if let range = buffer.firstRange(of: Data([0x0A])) {
-                let lineData = buffer.subdata(in: 0..<range.lowerBound)
-                buffer.removeSubrange(0..<range.upperBound)
-                return String(decoding: lineData, as: UTF8.self)
-            }
-            if eof {
-                if buffer.isEmpty { return nil }
-                let line = String(decoding: buffer, as: UTF8.self)
-                buffer.removeAll()
+            if let newline = buffer[(start + scanned)...].firstIndex(of: 0x0A) {
+                let line = String(decoding: buffer[start..<newline], as: UTF8.self)
+                start = newline + 1
+                scanned = 0
                 return line
             }
-            var chunk = [UInt8](repeating: 0, count: 64 * 1024)
+            scanned = buffer.count - start
+            if eof {
+                guard start < buffer.count else { return nil }
+                let line = String(decoding: buffer[start...], as: UTF8.self)
+                start = buffer.count
+                scanned = 0
+                return line
+            }
+            // Drop the consumed bytes only once they outweigh the rest, so a long line isn't copied
+            // again on every read (that made a 274 MB Codex log take minutes).
+            if start > 0, start >= buffer.count - start {
+                buffer.removeSubrange(0..<start)
+                start = 0
+            }
             let read = stream.read(&chunk, maxLength: chunk.count)
             if read > 0 {
-                buffer.append(chunk, count: read)
+                buffer.append(contentsOf: chunk[0..<read])
                 bytesRead += Int64(read)
             } else {
                 if read < 0 { hitReadError = true }

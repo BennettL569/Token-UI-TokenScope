@@ -2,7 +2,10 @@ module github.com/BennettL569/Token-UI-TokenScope/tools/windows-exporter
 
 go 1.26.0
 
-require modernc.org/sqlite v1.60.1
+require (
+	github.com/klauspost/compress v1.20.5
+	modernc.org/sqlite v1.60.1
+)
 
 require (
 	github.com/dustin/go-humanize v1.0.1 // indirect

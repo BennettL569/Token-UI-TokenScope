@@ -138,7 +138,7 @@ public final class UsageStore: ObservableObject, @unchecked Sendable {
     /// on the first launch behind a bump the catalog rows an existing table lacks are merged in
     /// (rows the user already has are never touched). Only once, so a row deleted afterwards stays
     /// deleted.
-    static let pricingCatalogVersion = 1
+    static let pricingCatalogVersion = 2
     static let pricingCatalogVersionDefaultsKey = "TokenScopePricingCatalogVersion"
     /// Tools whose default rows `toolsSeededWhenFirstSeen` has already merged, saved right after the
     /// merge so a row deleted later in the same launch isn't merged back on the next one.
@@ -150,6 +150,9 @@ public final class UsageStore: ObservableObject, @unchecked Sendable {
     /// after their model was priced kept their exporter's fallback cost, and the regular pass only
     /// looks at newly priced models.
     static let importedFallbackRepairDefaultsKey = "TokenScopeImportedFallbackRepaired"
+    /// Set once `removeStoredCodexForkCopies()` has run: the parser used to count the copies of a
+    /// parent's turns that open a forked Codex session's log.
+    static let codexForkCopiesRemovedDefaultsKey = "TokenScopeCodexForkCopiesRemoved"
 
     /// Localizes an inline English/Chinese pair for the current `language`.
     public func L(_ english: String, _ chinese: String) -> String {
@@ -339,6 +342,9 @@ public final class UsageStore: ObservableObject, @unchecked Sendable {
             UserDefaults.standard.set(pricedNow.sorted(), forKey: Self.pricedModelsDefaultsKey)
             UserDefaults.standard.set(true, forKey: Self.importedFallbackRepairDefaultsKey)
         }
+        if !UserDefaults.standard.bool(forKey: Self.codexForkCopiesRemovedDefaultsKey), await removeStoredCodexForkCopies() {
+            UserDefaults.standard.set(true, forKey: Self.codexForkCopiesRemovedDefaultsKey)
+        }
         if storedParserVersion < Self.parserVersion {
             // A parser-version bump can newly recognize models that didn't exist before (Codex
             // gpt-5.5 / gpt-5.4 / gpt-5.4-mini, surfaced once the real model replaced the hardcoded
@@ -442,6 +448,36 @@ public final class UsageStore: ObservableObject, @unchecked Sendable {
             copy.estimatedCost = costs[record.dedupeKey] ?? record.estimatedCost
             return copy
         }
+    }
+
+    /// Deletes the stored copies of parent sessions' events that forked Codex sessions contributed
+    /// before the parser skipped them (`CodexFork.copiedRecordKeys`), after a safety snapshot (no
+    /// snapshot, no change). Only this Mac's records: a mirrored record is its device's to retract,
+    /// and deleting goes through `deleteRecords`, so the retraction reaches the other Macs too.
+    /// Returns false if it couldn't run (another operation holds the gate, or the snapshot failed),
+    /// so the caller tries again on the next launch.
+    @MainActor
+    @discardableResult
+    public func removeStoredCodexForkCopies() async -> Bool {
+        guard !isRefreshing else { return false }
+        isRefreshing = true
+        defer { isRefreshing = false }
+        let current = records
+        let repo = repository
+        guard let copies = await Task.detached(operation: { () -> [String]? in
+            guard let mirrored = try? repo.mirroredKeys() else { return nil }
+            return CodexFork.copiedRecordKeys(in: current).filter { !mirrored.contains($0) }
+        }).value else { return false }
+        guard !copies.isEmpty else { return true }
+        if await writeSafetySnapshot(reason: "before-codex-fork-fix") != nil { return false }
+        let reloaded = await Task.detached {
+            repo.deleteRecords(dedupeKeys: copies)
+            return repo.all()
+        }.value
+        records = reloaded
+        rebuildDashboardSnapshot()
+        await writeWidgetSummary(records: reloaded)
+        return true
     }
 
     /// Applies `recordsRepricedFromFallback` to the stored records for the models that have gained a
@@ -571,7 +607,8 @@ public final class UsageStore: ObservableObject, @unchecked Sendable {
     }
 
     /// Adds the backup's records that aren't stored yet (fallback-priced ones with this Mac's price, see
-    /// `importedRecordsRepriced`); existing records are never changed or removed. With `restoreSettings`, the backup's pricing and budgets also replace the local
+    /// `importedRecordsRepriced`); existing records are never changed or removed. Copies of a parent
+    /// Codex session's events that a forked session's log opened with are left out (`CodexFork`). With `restoreSettings`, the backup's pricing and budgets also replace the local
     /// rows for the same tool + model / period. A safety snapshot is written first, and nothing is
     /// imported without one. Returns the number of records added.
     @MainActor
@@ -583,8 +620,12 @@ public final class UsageStore: ObservableObject, @unchecked Sendable {
         let repo = repository
         let backup = preview.backup
         let prices = pricing
+        let stored = records
         let inserted = try await Task.detached {
-            let inserted = try repo.importBackupRecords(Self.importedRecordsRepriced(backup.records, pricing: prices))
+            // Codex fork copies (`CodexFork`) in a backup made before they were skipped stay out.
+            let copies = CodexFork.copiedRecordKeys(importing: backup.records, alongside: stored)
+            let incoming = backup.records.filter { !copies.contains($0.dedupeKey) }
+            let inserted = try repo.importBackupRecords(Self.importedRecordsRepriced(incoming, pricing: prices))
             if restoreSettings { try repo.restoreSettings(pricing: backup.pricing, budgets: backup.budgets) }
             return inserted
         }.value
@@ -1019,6 +1060,9 @@ public final class UsageStore: ObservableObject, @unchecked Sendable {
         ModelPricing(tool: .codeX, model: "gpt-5.6-terra", inputPerMillion: 2, outputPerMillion: 12, cachePerMillion: 0.2),
         ModelPricing(tool: .codeX, model: "gpt-6-astra", inputPerMillion: 10, outputPerMillion: 50, cachePerMillion: 1),
         ModelPricing(tool: .codeX, model: "gpt-6.1-sol", inputPerMillion: 2, outputPerMillion: 10, cachePerMillion: 0.1),
+        // Catalog version 2 (2026-12-04): GPT-6.2, standard short-context prices.
+        ModelPricing(tool: .codeX, model: "gpt-6.2-astra", inputPerMillion: 8, outputPerMillion: 40, cachePerMillion: 0.4),
+        ModelPricing(tool: .codeX, model: "gpt-6.2-sol", inputPerMillion: 2, outputPerMillion: 10, cachePerMillion: 0.1),
         ModelPricing(tool: .codeX, model: "codex-auto-review", inputPerMillion: 0.2, outputPerMillion: 1.2, cachePerMillion: 0.02),
         ModelPricing(tool: .hermes, model: "gpt-image-2", inputPerMillion: 5, outputPerMillion: 30, cachePerMillion: 1.25),
         // Zhipu (docs.z.ai pricing). glm-5-turbo has left the live page; its last listed price.

@@ -73,6 +73,8 @@ var defaultPrices = []Price{
 	{"CodeX", "gpt-5.6-terra", 2, 12, 0.2},
 	{"CodeX", "gpt-6-astra", 10, 50, 1},
 	{"CodeX", "gpt-6.1-sol", 2, 10, 0.1},
+	{"CodeX", "gpt-6.2-astra", 8, 40, 0.4},
+	{"CodeX", "gpt-6.2-sol", 2, 10, 0.1},
 	{"CodeX", "codex-auto-review", 0.2, 1.2, 0.02},
 	{"Hermes", "gpt-image-2", 5, 30, 1.25},
 	{"OpenCode", "glm-5.3", 1.4, 4.4, 0.26},

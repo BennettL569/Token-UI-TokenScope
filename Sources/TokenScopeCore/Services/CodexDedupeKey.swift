@@ -10,14 +10,21 @@ import Foundation
 public enum CodexDedupeKey {
     /// `<session file name>#<timestamp>#<input>#<output>#<cache>`.
     public static func requestId(filePath: String, timestamp: Date, input: Int, output: Int, cache: Int) -> String {
-        "\((filePath as NSString).lastPathComponent)#\(timestamp.timeIntervalSince1970)#\(input)#\(output)#\(cache)"
+        "\(sessionFileName(filePath))#\(timestamp.timeIntervalSince1970)#\(input)#\(output)#\(cache)"
+    }
+
+    /// The session file's name as keys use it. Codex (0.173+) compresses a session that has gone
+    /// cold, replacing `rollout-….jsonl` with `rollout-….jsonl.zst` holding the same bytes, so the
+    /// `.zst` is dropped: the events keep the keys they were stored under before compression.
+    public static func sessionFileName(_ filePath: String) -> String {
+        LocalJSONLUsageAdapter.uncompressedName(of: filePath)
     }
 
     /// Rewrites an old full-path request id (`<rawSource>#…`) into the file-name form. Nil when the
     /// id is not in the old form — already migrated, or not a Codex id.
     public static func migratedRequestId(_ requestId: String, rawSource: String) -> String? {
         let oldPrefix = rawSource + "#"
-        let fileName = (rawSource as NSString).lastPathComponent
+        let fileName = sessionFileName(rawSource)
         guard fileName != rawSource, requestId.hasPrefix(oldPrefix) else { return nil }
         return fileName + "#" + requestId.dropFirst(oldPrefix.count)
     }

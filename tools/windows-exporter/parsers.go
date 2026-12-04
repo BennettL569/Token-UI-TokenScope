@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -76,18 +77,82 @@ func parseClaudeLine(line []byte, path, account string, prices []Price) (Record,
 
 // codexModel ports `codexModel(fromLine:)`: the model a `turn_context` line announces.
 func codexModel(line []byte) (string, bool) {
+	model, _, ok := codexTurnContext(line)
+	return model, ok && model != ""
+}
+
+// codexTurnContext ports `codexTurnContext(fromLine:)`: a `turn_context` line's model and turn id
+// (either may be empty); ok is false for any other line.
+func codexTurnContext(line []byte) (model, turnID string, ok bool) {
 	if !bytes.Contains(line, []byte("turn_context")) {
-		return "", false
+		return "", "", false
 	}
-	obj, ok := parseObject(line)
-	if !ok || obj["type"] != "turn_context" {
-		return "", false
+	obj, parsed := parseObject(line)
+	if !parsed || obj["type"] != "turn_context" {
+		return "", "", false
 	}
-	payload, ok := obj["payload"].(map[string]any)
+	payload, isMap := obj["payload"].(map[string]any)
+	if !isMap {
+		return "", "", false
+	}
+	model, _ = stringValue(payload["model"])
+	turnID, _ = stringValue(payload["turn_id"])
+	return model, turnID, true
+}
+
+// uuidV7Millis ports `CodexFork.uuidV7Milliseconds`: the creation time, in milliseconds since 1970,
+// that a UUIDv7 carries in its first 48 bits.
+func uuidV7Millis(s string) (uint64, bool) {
+	if len(s) != 36 || s[14] != '7' {
+		return 0, false
+	}
+	var ms uint64
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if i == 8 || i == 13 || i == 18 || i == 23 {
+			if c != '-' {
+				return 0, false
+			}
+			continue
+		}
+		var digit byte
+		switch {
+		case c >= '0' && c <= '9':
+			digit = c - '0'
+		case c >= 'a' && c <= 'f':
+			digit = c - 'a' + 10
+		case c >= 'A' && c <= 'F':
+			digit = c - 'A' + 10
+		default:
+			return 0, false
+		}
+		if i < 13 {
+			ms = ms<<4 | uint64(digit)
+		}
+	}
+	return ms, true
+}
+
+// isInheritedCodexTurn ports `CodexFork.isInheritedTurn`: a forked Codex session's log opens with
+// copies of its parent's turns, whose ids (UUIDv7) are older than the session's own id, which ends
+// the log's file name. Their usage is the parent's, already counted from the parent's log.
+func isInheritedCodexTurn(turnID, path string) bool {
+	turn, ok := uuidV7Millis(turnID)
 	if !ok {
-		return "", false
+		return false
 	}
-	return stringValue(payload["model"])
+	name := strings.TrimSuffix(codexSessionFileName(path), ".jsonl")
+	if len(name) < 36 {
+		return false
+	}
+	session, ok := uuidV7Millis(name[len(name)-36:])
+	return ok && turn < session
+}
+
+// codexSessionFileName ports `CodexDedupeKey.sessionFileName`: the session file's name without the
+// `.zst` Codex (0.173+) adds when it compresses a cold session, so its events keep their keys.
+func codexSessionFileName(path string) string {
+	return strings.TrimSuffix(filepath.Base(path), ".zst")
 }
 
 // parseCodexLine ports `parseCodexLine`: a `token_count` event's per-turn usage. Codex follows
@@ -128,7 +193,7 @@ func parseCodexLine(line []byte, path, account, model string, prices []Price) (R
 		model = "codex"
 	}
 	// Keyed on the session file's name, not its path (`CodexDedupeKey`).
-	requestID := filepath.Base(path) + "#" + swiftDouble(timestamp) + "#" + strconv.Itoa(input) + "#" + strconv.Itoa(output) + "#" + strconv.Itoa(cache)
+	requestID := codexSessionFileName(path) + "#" + swiftDouble(timestamp) + "#" + strconv.Itoa(input) + "#" + strconv.Itoa(output) + "#" + strconv.Itoa(cache)
 	record := newRecord(toolCodex, account, "local-codex", model, timestamp, input, output, cache, 0, ptr(requestID), path)
 	record.EstimatedCost = estimateCost(prices, record)
 	return record, true

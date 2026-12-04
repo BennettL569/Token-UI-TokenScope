@@ -72,7 +72,7 @@ Built-in adapters include (`AdapterRegistry.defaultAdapters()` has the full list
 | Tool | Data source | Type |
 |---|---|---|
 | **Claude Code** | `~/.claude/projects/**/*.jsonl` | JSONL, line-by-line |
-| **Codex** | `~/.codex/sessions/**/*.jsonl`, `~/.codex/archived_sessions/*.jsonl` | JSONL (`token_count` events) |
+| **Codex** | `~/.codex/sessions/**/*.jsonl`, `~/.codex/archived_sessions/*.jsonl`, and the `.jsonl.zst` Codex 0.173+ compresses cold sessions into | JSONL (`token_count` events), zstd-compressed or not |
 | **Hermes** | `~/.hermes/state.db` | SQLite (`sessions` table, incl. `estimated_cost_usd`) |
 | **OpenClaw** | `~/.openclaw/agents/*/sessions/*.jsonl` | JSONL (incl. `usage.cost.total`) |
 | **OpenCode** | `~/.local/share/opencode/opencode.db` | SQLite (message rows, incl. cost fields) |
@@ -268,7 +268,9 @@ Automatic safety snapshots live in `Backups/` next to the database (`usage-<date
 
 Because the key is independent of source/account, **historical usage survives source or account removal**. `totalTokens = input + output + cache`, computed in the initializer.
 
-Codex events carry no id, so their request id is `<session file name>#<timestamp>#<tokens>`. It uses the file *name*, not the path, because Codex moves archived sessions from `sessions/YYYY/MM/DD/` to `archived_sessions/`. The earlier path-based key counted every archived session twice; the database is re-keyed (and those duplicates removed) automatically on open.
+Codex events carry no id, so their request id is `<session file name>#<timestamp>#<tokens>`. It uses the file *name*, not the path, because Codex moves archived sessions from `sessions/YYYY/MM/DD/` to `archived_sessions/`. The earlier path-based key counted every archived session twice; the database is re-keyed (and those duplicates removed) automatically on open. Codex 0.173+ also compresses a session once it goes cold (`rollout-….jsonl` → `rollout-….jsonl.zst`, same bytes); the name in the key drops the `.zst`, so compressed sessions keep their keys. A compressed log is read once: it resumes where its `.jsonl` predecessor's cursor stopped, and one whose session is already stored isn't reparsed — not even by a full rebuild — because Codex rewrote older logs when it moved them to its paginated format (their `turn_context` lines dropped, a forked session's events given one timestamp).
+
+A forked Codex session (a fork, or a subagent) starts its log with a copy of its parent's turns, `token_count` events included, all stamped at the moment of the fork. That usage is already counted from the parent's own log, so it is skipped: Codex ids are UUIDv7s, which carry their creation time, and a copied turn keeps the parent's `turn_id`, older than the forked session's own id in the log's file name. Records already stored from such copies are removed once at launch, after a safety snapshot (the deletion reaches other Macs through sync), and a backup import leaves them out.
 
 ### WebDAV sync between Macs
 
@@ -331,7 +333,7 @@ Token counting is normalized to **disjoint `input` + `output` + `cache` buckets 
 
 The app does heavy work (parsing potentially **gigabytes** of local logs) without blocking the UI. Beyond the v1.0.1 dashboard work, v1.1.0 makes a full rescan dramatically cheaper:
 
-- **Parsing** — JSONL parsers gate on a cheap substring before the full JSON decode (e.g. only Codex `token_count` lines are decoded), and the ISO-8601 date formatters are created once instead of per line. Together these cut a multi-gigabyte rescan from minutes toward seconds of CPU.
+- **Parsing** — JSONL parsers gate on a cheap substring before the full JSON decode (e.g. only Codex `token_count` lines are decoded), and the ISO-8601 date formatters are created once instead of per line. The gates compare bytes (`memmem`), and the line reader scans each byte once however long the line (Codex keeps screenshots inline, so single lines run to megabytes). Together these cut a multi-gigabyte rescan from minutes toward seconds of CPU.
 - **Persistence** — batch upserts reuse one prepared statement inside a single transaction instead of re-compiling SQL and running an implicit transaction per row.
 - **Dashboard snapshot** — the snapshot (base today/week/month/all aggregates, trend bucketing, and the filtered selection) is recomputed **off the main thread and coalesced**, so changing the range, custom dates, search or tool never blocks the UI — a filter change costs ~0 ms on the main thread instead of ~25–30 ms over a large record set. The base aggregates use one precomputed-bounds pass instead of several `Calendar`-membership passes, and the search field and custom date pickers are debounced to avoid spawning redundant background recomputes.
 - **Off-main refresh/persistence** — log parsing, upsert, full-table reload and widget-summary aggregation run off the main thread, so launch/refresh and the one-time corrective rescan never freeze the UI.
@@ -359,7 +361,7 @@ Token-UI-TokenScope/
 │   ├── TokenScopeCore/           # logic core
 │   │   ├── Adapters/             # UsageAdapter + per-tool adapters and parsers
 │   │   ├── Models/               # Models.swift
-│   │   ├── Services/             # Engines / ImportExport / Backup / UsageSync / WebDAVClient / CodexDedupeKey / Keychain / WidgetSummary / Config
+│   │   ├── Services/             # Engines / ImportExport / Backup / UsageSync / WebDAVClient / CodexDedupeKey / CodexFork / Keychain / WidgetSummary / Config
 │   │   └── Storage/              # UsageStore / PersistentUsageRepository / SafetyBackups / RebuildPruning
 │   ├── TokenScopeCoreTestsRunner/
 │   └── TokenScopeSmoke/

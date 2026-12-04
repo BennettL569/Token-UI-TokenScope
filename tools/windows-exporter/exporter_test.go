@@ -7,8 +7,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/klauspost/compress/zstd"
 )
 
 // Expected values below were produced by TokenScopeCore itself (LocalUsageParser, Dedupe.makeKey,
@@ -116,6 +119,11 @@ func TestCodexParserSplitsCachedInputAndKeysByFileName(t *testing.T) {
 	if moved.DedupeKey != r.DedupeKey || moved.Model != "gpt-5.5" {
 		t.Errorf("moved session: key %s, model %s", moved.DedupeKey, moved.Model)
 	}
+	// Codex 0.173+ compresses a cold session into rollout-A.jsonl.zst; its events keep their keys.
+	compressed, _ := parseCodexLine([]byte(line), "/x/sessions/2026/04/18/rollout-A.jsonl.zst", "acct", "", nil)
+	if compressed.DedupeKey != r.DedupeKey || compressed.RawSource != "/x/sessions/2026/04/18/rollout-A.jsonl.zst" {
+		t.Errorf("compressed session: key %s, raw source %s", compressed.DedupeKey, compressed.RawSource)
+	}
 	cumulativeOnly := `{"timestamp":"2026-06-13T16:45:40.000Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":9999,"output_tokens":8888,"total_tokens":18887}}}}`
 	if _, ok := parseCodexLine([]byte(cumulativeOnly), "/tmp/c.jsonl", "acct", "", nil); ok {
 		t.Error("a cumulative-only token_count must be skipped")
@@ -195,6 +203,88 @@ func writeLines(t *testing.T, path string, lines ...string) {
 	}
 	if err := os.WriteFile(path, data, 0o644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestCollectReadsCompressedCodexSessions(t *testing.T) {
+	dir := t.TempDir()
+	content := `{"timestamp":"2026-06-13T16:45:32.000Z","type":"turn_context","payload":{"model":"gpt-5.5"}}` + "\n" +
+		`{"timestamp":"2026-06-13T16:45:40.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":17,"cached_input_tokens":7,"output_tokens":3}}}}` + "\n"
+	encoder, err := zstd.NewWriter(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	frame := encoder.EncodeAll([]byte(content), nil)
+	write := func(path string, data []byte) {
+		os.MkdirAll(filepath.Dir(path), 0o755)
+		if err := os.WriteFile(path, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The same session compressed in sessions/ and still plain in archived_sessions/: one record.
+	write(filepath.Join(dir, "codex", "sessions", "2026", "06", "13", "rollout-C.jsonl.zst"), frame)
+	write(filepath.Join(dir, "codex", "archived_sessions", "rollout-C.jsonl"), []byte(content))
+	// A damaged file is reported, and the rest is still read.
+	write(filepath.Join(dir, "codex", "archived_sessions", "rollout-D.jsonl.zst"), frame[:len(frame)/2])
+	// Claude logs are never compressed; a .zst there is not a log.
+	write(filepath.Join(dir, "claude", "projects", "p", "s.jsonl.zst"), frame)
+
+	records, results := collect([]Location{
+		{"Codex", kindCodex, filepath.Join(dir, "codex")},
+		{"Claude Code", kindClaude, filepath.Join(dir, "claude", "projects")},
+	}, options{account: "Windows · TEST", prices: defaultPrices})
+	if len(records) != 1 {
+		t.Fatalf("got %d records, want 1: %+v", len(records), records)
+	}
+	if r := records[0]; r.DedupeKey != "CodeX::request::rollout-C.jsonl#1781369140.0#10#3#7" || r.Model != "gpt-5.5" {
+		t.Errorf("compressed session record: %+v", r)
+	}
+	if results[0].Files != 3 || results[0].Err == nil {
+		t.Errorf("want 3 Codex files read and the damaged one reported: %+v", results[0])
+	}
+	if results[1].Files != 0 {
+		t.Errorf("a .zst under Claude projects must not be read: %+v", results[1])
+	}
+}
+
+// Mirrors `codexAdapterSkipsAForksCopyOfItsParent`: a forked session's log opens with a copy of its
+// parent's turn (a turn id older than the session id in the file name), whose usage isn't counted.
+func TestCollectSkipsAForksCopyOfItsParent(t *testing.T) {
+	const (
+		forkSession   = "019f3ed8-0000-7000-8000-000000000b01"
+		parentSession = "019f3c00-0000-7000-8000-000000000a01"
+		parentTurn    = "019f3c00-1000-7000-8000-000000000a02"
+		ownTurn       = "019f3ed8-1000-7000-8000-000000000001"
+	)
+	if ms, ok := uuidV7Millis(forkSession); !ok || ms != 0x019f3ed80000 {
+		t.Fatalf("uuidV7Millis(%s) = %x, %v", forkSession, ms, ok)
+	}
+	if _, ok := uuidV7Millis("9b2c3f4e-1a2b-4c3d-8e9f-0a1b2c3d4e5f"); ok {
+		t.Error("a UUIDv4 has no time")
+	}
+	if isInheritedCodexTurn(parentTurn, "/tmp/codex.jsonl") {
+		t.Error("without a session id in the name nothing is skipped")
+	}
+	name := "rollout-2026-07-08T07-09-31-" + forkSession + ".jsonl"
+	content := strings.Join([]string{
+		`{"timestamp":"2026-07-07T23:09:31.009Z","type":"session_meta","payload":{"id":"` + forkSession + `","forked_from_id":"` + parentSession + `"}}`,
+		`{"timestamp":"2026-07-07T23:09:31.010Z","type":"turn_context","payload":{"turn_id":"` + parentTurn + `","model":"gpt-5.4"}}`,
+		`{"timestamp":"2026-07-07T23:09:31.011Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":900,"cached_input_tokens":0,"output_tokens":9}}}}`,
+		`{"timestamp":"2026-07-07T23:09:40.000Z","type":"turn_context","payload":{"turn_id":"` + ownTurn + `","model":"gpt-5.5"}}`,
+		`{"timestamp":"2026-07-07T23:09:44.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":40,"cached_input_tokens":10,"output_tokens":4}}}}`,
+	}, "\n") + "\n"
+	dir := t.TempDir()
+	path := filepath.Join(dir, "sessions", "2026", "07", "08", name)
+	os.MkdirAll(filepath.Dir(path), 0o755)
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	records, _ := collect([]Location{{"Codex", kindCodex, dir}}, options{account: "Windows · TEST", prices: defaultPrices})
+	if len(records) != 1 {
+		t.Fatalf("got %d records, want only the fork's own: %+v", len(records), records)
+	}
+	if r := records[0]; r.DedupeKey != "CodeX::request::"+name+"#1783465784.0#30#4#10" || r.Model != "gpt-5.5" {
+		t.Errorf("fork's own record: %+v", r)
 	}
 }
 

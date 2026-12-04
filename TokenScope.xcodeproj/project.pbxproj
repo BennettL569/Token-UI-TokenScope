@@ -74,10 +74,12 @@
 		D0DE00000000000000000021 /* RebuildPruning.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0DE00000000000000000011 /* RebuildPruning.swift */; };
 		D0DE00000000000000000022 /* Backup.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0DE00000000000000000012 /* Backup.swift */; };
 		D0DE00000000000000000023 /* CodexDedupeKey.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0DE00000000000000000013 /* CodexDedupeKey.swift */; };
+		D0DE0000000000000000002A /* CodexFork.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0DE0000000000000000001A /* CodexFork.swift */; };
 		D0DE00000000000000000030 /* SafetyBackups.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0DE00000000000000000010 /* SafetyBackups.swift */; };
 		D0DE00000000000000000031 /* RebuildPruning.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0DE00000000000000000011 /* RebuildPruning.swift */; };
 		D0DE00000000000000000032 /* Backup.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0DE00000000000000000012 /* Backup.swift */; };
 		D0DE00000000000000000033 /* CodexDedupeKey.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0DE00000000000000000013 /* CodexDedupeKey.swift */; };
+		D0DE0000000000000000003A /* CodexFork.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0DE0000000000000000001A /* CodexFork.swift */; };
 		D0DE00000000000000000024 /* Zstd.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0DE00000000000000000014 /* Zstd.swift */; };
 		D0DE00000000000000000025 /* DeepSeekHarnessUsageAdapter.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0DE00000000000000000015 /* DeepSeekHarnessUsageAdapter.swift */; };
 		D0DE00000000000000000026 /* AntigravityUsageAdapter.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0DE00000000000000000016 /* AntigravityUsageAdapter.swift */; };
@@ -190,6 +192,7 @@
 		D0DE00000000000000000011 /* RebuildPruning.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = RebuildPruning.swift; path = Sources/TokenScopeCore/Storage/RebuildPruning.swift; sourceTree = SOURCE_ROOT; };
 		D0DE00000000000000000012 /* Backup.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Backup.swift; path = Sources/TokenScopeCore/Services/Backup.swift; sourceTree = SOURCE_ROOT; };
 		D0DE00000000000000000013 /* CodexDedupeKey.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CodexDedupeKey.swift; path = Sources/TokenScopeCore/Services/CodexDedupeKey.swift; sourceTree = SOURCE_ROOT; };
+		D0DE0000000000000000001A /* CodexFork.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CodexFork.swift; path = Sources/TokenScopeCore/Services/CodexFork.swift; sourceTree = SOURCE_ROOT; };
 		D0DE00000000000000000014 /* Zstd.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Zstd.swift; path = Sources/TokenScopeCore/Services/Zstd.swift; sourceTree = SOURCE_ROOT; };
 		D0DE00000000000000000015 /* DeepSeekHarnessUsageAdapter.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DeepSeekHarnessUsageAdapter.swift; path = Sources/TokenScopeCore/Adapters/DeepSeekHarnessUsageAdapter.swift; sourceTree = SOURCE_ROOT; };
 		D0DE00000000000000000016 /* AntigravityUsageAdapter.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AntigravityUsageAdapter.swift; path = Sources/TokenScopeCore/Adapters/AntigravityUsageAdapter.swift; sourceTree = SOURCE_ROOT; };
@@ -356,6 +359,7 @@
 				D0DE00000000000000000011 /* RebuildPruning.swift */,
 				D0DE00000000000000000012 /* Backup.swift */,
 				D0DE00000000000000000013 /* CodexDedupeKey.swift */,
+				D0DE0000000000000000001A /* CodexFork.swift */,
 				D0DE00000000000000000014 /* Zstd.swift */,
 				D0DE00000000000000000015 /* DeepSeekHarnessUsageAdapter.swift */,
 				D0DE00000000000000000016 /* AntigravityUsageAdapter.swift */,
@@ -583,6 +587,7 @@
 				D0DE00000000000000000021 /* RebuildPruning.swift in Sources */,
 				D0DE00000000000000000022 /* Backup.swift in Sources */,
 				D0DE00000000000000000023 /* CodexDedupeKey.swift in Sources */,
+				D0DE0000000000000000002A /* CodexFork.swift in Sources */,
 				D0DE00000000000000000024 /* Zstd.swift in Sources */,
 				D0DE00000000000000000025 /* DeepSeekHarnessUsageAdapter.swift in Sources */,
 				D0DE00000000000000000026 /* AntigravityUsageAdapter.swift in Sources */,
@@ -632,6 +637,7 @@
 				D0DE00000000000000000031 /* RebuildPruning.swift in Sources */,
 				D0DE00000000000000000032 /* Backup.swift in Sources */,
 				D0DE00000000000000000033 /* CodexDedupeKey.swift in Sources */,
+				D0DE0000000000000000003A /* CodexFork.swift in Sources */,
 				D0DE00000000000000000034 /* Zstd.swift in Sources */,
 				D0DE00000000000000000035 /* DeepSeekHarnessUsageAdapter.swift in Sources */,
 				D0DE00000000000000000036 /* AntigravityUsageAdapter.swift in Sources */,

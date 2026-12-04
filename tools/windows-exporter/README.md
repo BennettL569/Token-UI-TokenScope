@@ -14,7 +14,7 @@ End-user instructions (Chinese) are in [README.txt](README.txt), which ships in 
 |---|---|
 | Claude Code (CLI, and Claude Desktop's Code tab) | `%USERPROFILE%\.claude\projects\**\*.jsonl`, or under `CLAUDE_CONFIG_DIR` if set |
 | Claude Desktop Cowork | `local-agent-mode-sessions\**\.claude\projects\**\*.jsonl` under `%APPDATA%\Claude`, the Microsoft Store package's `LocalCache\Roaming\Claude`, and the `Claude-3p` variants. Each session's `audit.jsonl` repeats the same messages and is skipped. |
-| Codex | `%USERPROFILE%\.codex\sessions\**\*.jsonl` and `archived_sessions\*.jsonl`, or under `CODEX_HOME` if set |
+| Codex | `%USERPROFILE%\.codex\sessions\**\*.jsonl` and `archived_sessions\*.jsonl`, plus the `.jsonl.zst` files Codex 0.173+ compresses cold sessions into, or under `CODEX_HOME` if set |
 | OpenCode | `%USERPROFILE%\.local\share\opencode\opencode.db`; `XDG_DATA_HOME`, `%APPDATA%` and `%LOCALAPPDATA%` are also checked |
 | Antigravity (desktop app and `agy` CLI) | `%USERPROFILE%\.gemini\antigravity\conversations\*.db` and `%USERPROFILE%\.gemini\antigravity-cli\conversations\*.db`, plus any other `.gemini\*\conversations` folder. One SQLite database per conversation; each model call is a protobuf row of `gen_metadata`. |
 
@@ -29,8 +29,9 @@ still read.
 ## Keeping it in step with the Mac app
 
 The parsers are ports of `LocalUsageParser` (Claude, Codex, OpenCode), `AntigravityUsageAdapter`,
-`PricingEngine.estimate`, `Dedupe.makeKey` and `CodexDedupeKey`. A record exported here must equal what the Mac app derives
-from the same log: same token buckets, model, request id and dedupe key, with the last line of a
+`PricingEngine.estimate`, `Dedupe.makeKey`, `CodexDedupeKey` and `CodexFork` (a forked Codex
+session's copy of its parent's turns is skipped). A record exported here must equal what the Mac
+app derives from the same log: same token buckets, model, request id and dedupe key, with the last line of a
 streamed message winning. Otherwise an import would double count or disagree with the Mac.
 **When one of those Swift functions changes, change its port here and its test.**
 

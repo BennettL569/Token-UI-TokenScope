@@ -171,6 +171,20 @@ public final class PersistentUsageRepository: UsageCursorStore, @unchecked Senda
         setRefreshCursor(source: source, rawSource: rawSource, position: position, model: nil)
     }
 
+    public func ingestedLogNames(source: ToolKind) -> Set<String> {
+        lock.lock()
+        defer { lock.unlock() }
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "SELECT DISTINCT raw_source FROM usage_records WHERE source = ? AND sync_device IS NULL", -1, &statement, nil) == SQLITE_OK else { return [] }
+        defer { sqlite3_finalize(statement) }
+        bind(statement, 1, source.rawValue)
+        var names: Set<String> = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            if let rawSource = columnText(statement, 0) { names.insert(LocalJSONLUsageAdapter.uncompressedName(of: rawSource)) }
+        }
+        return names
+    }
+
     public func refreshCursorModel(source: ToolKind, rawSource: String) -> String? {
         lock.lock()
         defer { lock.unlock() }

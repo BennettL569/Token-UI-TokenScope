@@ -62,6 +62,10 @@ public protocol UsageCursorStore: Sendable {
     /// of falling back to "codex". Default no-ops, so stores/adapters that don't need it are unaffected.
     func refreshCursorModel(source: ToolKind, rawSource: String) -> String?
     func setRefreshCursor(source: ToolKind, rawSource: String, position: Double, model: String?)
+    /// The names of the log files this Mac's stored records of `source` came from, with a `.zst`
+    /// suffix dropped. Lets an adapter see that a compressed log's history is already stored —
+    /// read from its uncompressed predecessor — without a cursor for it. Default: none.
+    func ingestedLogNames(source: ToolKind) -> Set<String>
 }
 
 public extension UsageCursorStore {
@@ -69,6 +73,7 @@ public extension UsageCursorStore {
     func setRefreshCursor(source: ToolKind, rawSource: String, position: Double, model: String?) {
         setRefreshCursor(source: source, rawSource: rawSource, position: position)
     }
+    func ingestedLogNames(source: ToolKind) -> Set<String> { [] }
 }
 
 public enum AdapterError: Error, LocalizedError {
@@ -155,18 +160,27 @@ public struct AdapterRegistry: Sendable {
             .codeX: LocalJSONLUsageAdapter(
                 tool: .codeX,
                 displayName: "Codex Local Sessions",
-                defaultGlobPatterns: ["~/.codex/sessions/**/*.jsonl", "~/.codex/archived_sessions/*.jsonl"],
+                // Codex 0.173+ compresses cold sessions to `.jsonl.zst` (same name plus `.zst`, same keys).
+                defaultGlobPatterns: [
+                    "~/.codex/sessions/**/*.jsonl", "~/.codex/archived_sessions/*.jsonl",
+                    "~/.codex/sessions/**/*.jsonl.zst", "~/.codex/archived_sessions/*.jsonl.zst"
+                ],
                 statefulParser: { line, path, pricing, context in
                     // Usage events are the hot path (gigabytes of logs), so try them first: a
                     // `token_count` line short-circuits on its cheap substring gate. The model for
                     // those events is announced earlier, once per turn, in a `turn_context` line —
                     // remember it for the records that follow. A `turn_context` whose payload omits
                     // the model is intentionally a no-op (keep the last known model) rather than a
-                    // reset to nil, which would revert those records to "codex".
+                    // reset to nil, which would revert those records to "codex". A forked session's
+                    // log opens with copies of its parent's turns; their usage is the parent's, so
+                    // it is skipped (`CodexFork`).
                     if let record = LocalUsageParser.parseCodexLine(line, filePath: path, pricing: pricing, model: context.model) {
-                        return record
+                        return context.inheritedTurn ? nil : record
                     }
-                    if let model = LocalUsageParser.codexModel(fromLine: line) { context.model = model }
+                    if let turn = LocalUsageParser.codexTurnContext(fromLine: line) {
+                        if let model = turn.model { context.model = model }
+                        context.inheritedTurn = CodexFork.isInheritedTurn(turnId: turn.turnId, logPath: path)
+                    }
                     return nil
                 }
             ),

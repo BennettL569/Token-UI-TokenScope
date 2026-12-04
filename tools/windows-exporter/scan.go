@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/klauspost/compress/zstd"
 	_ "modernc.org/sqlite"
 )
 
@@ -178,13 +179,19 @@ func collect(locations []Location, opts options) ([]Record, []LocationResult) {
 			files, results[i].Found, err = jsonlFiles(location, readFiles)
 			for _, file := range files {
 				results[i].Files++
-				// The model is announced once per turn in a turn_context line; carry it forward.
-				model := ""
+				// The model is announced once per turn in a turn_context line; carry it forward. A
+				// forked session's log opens with copies of its parent's turns: skip their usage.
+				model, inherited := "", false
 				err = errors.Join(err, readLines(file, func(line []byte) {
 					if r, ok := parseCodexLine(line, file, opts.account, model, opts.prices); ok {
-						add(r)
-					} else if m, ok := codexModel(line); ok {
-						model = m
+						if !inherited {
+							add(r)
+						}
+					} else if m, turnID, ok := codexTurnContext(line); ok {
+						if m != "" {
+							model = m
+						}
+						inherited = isInheritedCodexTurn(turnID, file)
 					}
 				}))
 			}
@@ -227,7 +234,8 @@ func collect(locations []Location, opts options) ([]Record, []LocationResult) {
 //   - Claude Code: every *.jsonl under `projects/` (sessions and their subagents).
 //   - Cowork: only transcripts under a session's `.claude/projects/`; the session's audit.jsonl
 //     repeats the same messages.
-//   - Codex: `sessions/**/*.jsonl` plus `archived_sessions/*.jsonl`.
+//   - Codex: `sessions/**/*.jsonl` plus `archived_sessions/*.jsonl`, and the `.jsonl.zst` Codex
+//     (0.173+) turns a session into once it goes cold.
 func jsonlFiles(location Location, readFiles map[string]bool) ([]string, bool, error) {
 	var files []string
 	var walkErr error
@@ -248,7 +256,9 @@ func jsonlFiles(location Location, readFiles map[string]bool) ([]string, bool, e
 				}
 				return nil
 			}
-			if strings.HasSuffix(d.Name(), ".jsonl") && keep(path) {
+			name := d.Name()
+			log := strings.HasSuffix(name, ".jsonl") || location.Kind == kindCodex && strings.HasSuffix(name, ".jsonl.zst")
+			if log && keep(path) {
 				files = append(files, path)
 			}
 			return nil
@@ -275,14 +285,24 @@ func jsonlFiles(location Location, readFiles map[string]bool) ([]string, bool, e
 	return unique, found, walkErr
 }
 
-// readLines calls `handle` for each line of a file, however long the line is.
+// readLines calls `handle` for each line of a file, however long the line is. A `.zst` file is
+// decompressed as it is read.
 func readLines(path string, handle func([]byte)) error {
 	file, err := os.Open(path)
 	if err != nil {
 		return err
 	}
 	defer file.Close()
-	reader := bufio.NewReaderSize(file, 1<<20)
+	var source io.Reader = file
+	if strings.HasSuffix(path, ".zst") {
+		decoder, err := zstd.NewReader(file, zstd.WithDecoderConcurrency(1))
+		if err != nil {
+			return fmt.Errorf("%s: %w", path, err)
+		}
+		defer decoder.Close()
+		source = decoder
+	}
+	reader := bufio.NewReaderSize(source, 1<<20)
 	for {
 		line, err := reader.ReadBytes('\n')
 		if len(line) > 0 {

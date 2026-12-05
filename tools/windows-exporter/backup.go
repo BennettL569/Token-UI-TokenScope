@@ -1,25 +1,33 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"reflect"
 	"time"
 )
+
+const version = "1.0.3" // standalone exporter version
+
+type Budget struct {
+	Period     string  `json:"period"`
+	TokenLimit int64   `json:"tokenLimit"`
+	CostLimit  float64 `json:"costLimit"`
+}
 
 // Backup is TokenScope's full-backup format (`UsageBackup` in TokenScopeCore, format version 1),
 // which the Mac app's Export / Import screen imports. Pricing and budgets are left empty so the
 // import only adds records and never offers to overwrite the Mac's settings.
 type Backup struct {
 	AppVersion    string   `json:"appVersion"`
-	Budgets       []any    `json:"budgets"`
+	Budgets       []Budget `json:"budgets"`
 	ExportedAt    string   `json:"exportedAt"`
 	Format        string   `json:"format"`
 	FormatVersion int      `json:"formatVersion"`
-	Pricing       []any    `json:"pricing"`
+	Pricing       []Price  `json:"pricing"`
 	RecordCount   int      `json:"recordCount"`
 	Records       []Record `json:"records"`
 }
@@ -27,45 +35,42 @@ type Backup struct {
 func newBackup(records []Record, now time.Time) Backup {
 	return Backup{
 		AppVersion: "TokenScope Windows Exporter " + version,
-		Budgets:    []any{},
+		Budgets:    []Budget{},
 		// Foundation's .iso8601 decoding rejects fractional seconds.
 		ExportedAt:    now.UTC().Format("2006-01-02T15:04:05Z"),
 		Format:        "tokenscope-backup",
 		FormatVersion: 1,
-		Pricing:       []any{},
+		Pricing:       []Price{},
 		RecordCount:   len(records),
 		Records:       records,
 	}
 }
 
-// writeBackup writes the backup atomically, then reads the file back and checks it decodes to the
-// same records, so a file reported as written is known to be importable. A file that fails the
-// check is removed.
+// Verify the staged file before replacing any existing backup.
 func writeBackup(backup Backup, path string) error {
-	var buf bytes.Buffer
-	encoder := json.NewEncoder(&buf)
+	file, err := os.CreateTemp(filepath.Dir(path), ".tokenscope-backup-*.tmp")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	defer file.Close()
+	encoder := json.NewEncoder(file)
 	encoder.SetEscapeHTML(false)
 	if err := encoder.Encode(backup); err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, buf.Bytes(), 0o644); err != nil {
+	if err := file.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, path); err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(file.Name())
 	if err == nil {
 		var reread Backup
-		if err = json.Unmarshal(data, &reread); err == nil && !reflect.DeepEqual(reread.Records, backup.Records) {
-			err = errors.New("records differ after reading the file back")
+		if err = json.Unmarshal(data, &reread); err == nil && !reflect.DeepEqual(reread, backup) {
+			err = errors.New("contents differ after reading the file back")
 		}
 	}
 	if err != nil {
-		os.Remove(path)
-		return fmt.Errorf("verification failed, file removed: %w", err)
+		return fmt.Errorf("backup verification failed: %w", err)
 	}
-	return nil
+	return os.Rename(file.Name(), path)
 }

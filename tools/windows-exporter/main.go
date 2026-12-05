@@ -1,3 +1,5 @@
+//go:build !desktop
+
 // Command TokenScopeExport collects AI coding-tool token usage on this computer (Claude Code,
 // Claude Desktop's Cowork, Codex, OpenCode, Antigravity) into one TokenScope backup file that the TokenScope Mac
 // app imports from Export / Import → Import backup….
@@ -13,8 +15,6 @@ import (
 	"strings"
 	"time"
 )
-
-const version = "1.0.3"
 
 type multiFlag []string
 

@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'"
+    />
+    <title>TokenScope</title>
+    <link rel="icon" href="icon.png" />
+    <link rel="stylesheet" href="style.css" />
+    <script defer src="trend.js"></script>
+    <script defer src="app.js"></script>
+    <script defer src="webdav.js"></script>
+  </head>
+  <body>
+    <aside class="appbar">
+      <div class="brand">
+        <img src="icon.png" width="38" height="38" alt="" /><strong>TokenScope</strong>
+      </div>
+      <nav id="nav" aria-label="Navigation"></nav>
+      <footer class="device-meta">
+        <div><i class="dot"></i><span id="device"></span></div>
+        <small id="version"></small>
+      </footer>
+    </aside>
+    <main>
+      <header>
+        <div>
+          <h1 id="title">TokenScope</h1>
+          <div id="subtitle"></div>
+        </div>
+        <div class="actions" id="actions"></div>
+      </header>
+      <div id="notice" role="status" hidden></div>
+      <div id="content" aria-busy="true"></div>
+    </main>
+  </body>
+</html>

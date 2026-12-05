@@ -1,6 +1,6 @@
 # TokenScope
 
-> A local-first, native macOS app that tracks **token usage, estimated cost, trends and budgets** across local AI coding/chat tools. It reads local logs and SQLite databases only, aggregates everything on-device, and uploads nothing unless you turn on **WebDAV sync** to your own server.
+> A local-first desktop app for macOS and Windows that tracks **token usage, estimated cost, trends and budgets** across local AI coding/chat tools. Both editions can optionally sync usage through your own WebDAV server.
 
 <p>
   <img alt="version" src="https://img.shields.io/badge/version-1.1.22-7728ff">
@@ -50,7 +50,7 @@ It **only reads local files and local SQLite databases**, normalizes and aggrega
 - **Bilingual UI (English / 中文)** — English by default; switch language live in Settings and the choice is persisted.
 - **Unified multi-tool tracking** — aggregates usage from Claude Code, Codex, Hermes, OpenClaw, OpenCode, DeepSeek Harness, Antigravity and more in one place.
 - **Local-first** — reads local logs / SQLite only; data stays on your machine. No telemetry. The only upload is the optional WebDAV sync, to a server you choose.
-- **WebDAV sync between Macs** — combine the usage of several Macs through your own WebDAV storage (Nutstore/坚果云, Nextcloud, a NAS …), manually or on a schedule. Each Mac writes only its own files, merging never changes a Mac's own records, and nothing is lost if a Mac is cleared or reinstalled: its first sync brings its history back.
+- **WebDAV sync across Windows and macOS** — combine usage through your own WebDAV storage (Nutstore/坚果云, Nextcloud, a NAS …), manually or on a schedule. Each device publishes its own weekly files and can recover its published history after reinstalling.
 - **Incremental sync** — per-file resume cursors mean only newly appended data is parsed by default; a full re-read is one click away and keeps history whose original logs are already gone.
 - **SQLite persistence** — normalized records, pricing, budgets and cursors are stored in SQLite (WAL). Records are keyed independently of sources/accounts, so historical usage survives source/account removal.
 - **Cost estimation** — per-million-token pricing; when a source already reports cost (Hermes, OpenClaw, OpenCode), the source-provided cost is preferred.
@@ -84,6 +84,25 @@ Built-in adapters include (`AdapterRegistry.defaultAdapters()` has the full list
 ---
 
 ## Install
+
+### Windows desktop
+
+Extract the Windows ZIP and double-click `TokenScope.exe`. The portable app uses Microsoft Edge WebView2 Runtime on Windows 10 or 11. The first launch scans local usage. Open **数据源 / Data sources** to inspect detected paths or add a custom location. The UI starts in Chinese and supports English under **设置与备份 / Settings & backup**.
+
+The Windows scanner supports Claude Code, Claude Desktop Cowork, Codex, OpenCode, Antigravity (desktop and CLI), OpenClaw, ZCode and Hermes. The dashboard shows token and cost trends, tool shares and requests. Usage records can be searched, filtered and exported to CSV. Calendar budgets support token and USD limits. History and settings are stored in `%LOCALAPPDATA%\TokenScope\usage.sqlite`. Refresh skips unchanged JSONL files, rereads changed files and queries SQLite sources. Missing logs retain their history.
+
+For two-way sync, open **WebDAV 同步 / WebDAV sync** on Windows and use the same server, account and folder as on the Mac. Choose **Test & save**, then **Sync now**. Manual mode is the default. Automatic mode runs once at launch and every 5, 10, 30 or 60 minutes while the app is open. Windows protects the saved app password with current-user DPAPI. The first merge with another device and merges containing retractions create a recovery JSON in `%LOCALAPPDATA%\TokenScope\Backups` when the database contains usage. The five most recent sync snapshots are retained.
+
+Use **Settings & backup** to exchange a version 1 JSON backup manually. An import adds missing records. Applying the backup's prices and budgets is optional. The menu-bar panel, widgets, in-app updates, and native scanning of Qoder and DeepSeek Harness are currently macOS features.
+
+To build on Windows, install Go 1.26 or later and run from the repository root:
+
+```powershell
+.\packaging\build_windows.ps1
+.\packaging\build_windows.ps1 -Architecture arm64
+```
+
+The executable and ZIP are written to `dist`. For the shared parsers and Windows desktop tests, run `go test ./...` and `go test -tags desktop,production ./...` from `tools/windows-exporter`.
 
 ### Option A — download a release (recommended for most users)
 
@@ -272,14 +291,14 @@ Codex events carry no id, so their request id is `<session file name>#<timestamp
 
 A forked Codex session (a fork, or a subagent) starts its log with a copy of its parent's turns, `token_count` events included, all stamped at the moment of the fork. That usage is already counted from the parent's own log, so it is skipped: Codex ids are UUIDv7s, which carry their creation time, and a copied turn keeps the parent's `turn_id`, older than the forked session's own id in the log's file name. Records already stored from such copies are removed once at launch, after a safety snapshot (the deletion reaches other Macs through sync), and a backup import leaves them out.
 
-### WebDAV sync between Macs
+### WebDAV sync across devices
 
-Configured on the **Sync** screen (server address, user name, password, folder; manual or automatic every 5 min – 1 h, plus once at launch). The password is kept in the Keychain. `UsageSync` does the work through a small `WebDAVClient` (PROPFIND / MKCOL / GET / PUT / DELETE, Basic auth):
+Configure the same account and folder on each device. macOS stores the password in Keychain and Windows encrypts it with current-user DPAPI. Both clients use WebDAV Basic authentication and the same file format.
 
-- Each Mac publishes the records it collected itself as one file per week (UTC weeks since 1970): `usage_<device>_w<week>_r<revision>_<digest>_<bytes>.tokenscope`, a raw-DEFLATE-compressed full-backup JSON (`UsageBackup`) without record ids. The device id is a hash of the Mac's hardware UUID and home folder, so a Mac set up from a copy of another still gets its own. The name says everything a sync needs to know, so an idle sync is one listing; files with a size other than their name's are cut-off uploads and ignored.
-- Records from other Macs are *mirrored* (`usage_records.sync_device`): they follow their device's newest file and are never published again; this Mac's own records are never changed by a sync. Mirrored records whose device has no file for that week (a new server, a retired Mac), or that their device stopped publishing without retracting them (a reinstalled Mac), are published by the Macs that hold them.
-- **Nothing is lost:** a Mac replaces one of its files only after reading it back in the same sync, so a cleared or reinstalled database first gets its history back; old revisions are deleted only once the server lists the new one complete; a record missing from a file deletes nothing. The only deletion is an explicit retraction: records a full rebuild prunes are listed in `retracted_records` and in the next file, and other Macs then delete their copies, after a safety snapshot. A snapshot is also taken before another Mac's data first comes in.
-- Costs travel with the records (each Mac prices its own usage), so every Mac shows the same totals.
+- Each device publishes one raw-DEFLATE-compressed usage file per UTC week since 1970. The name `usage_<device>_w<week>_r<revision>_<digest>_<bytes>.tokenscope` lets both clients detect revisions and incomplete uploads. Windows derives its device identifier from the Windows machine GUID and account SID. macOS uses the hardware UUID and home folder.
+- Mirrored records follow their originating device's latest revision. If that device stops publishing a week, another device that still holds the records can preserve them. Locally collected records take precedence on their own device.
+- A device recovers its published history before replacing a weekly file. Windows keeps a local copy of each pending upload until the server copy passes a read-back check. A remote retraction can remove only records mirrored from that device.
+- Costs travel with usage records. Pricing tables and budget settings stay on each device.
 
 ### Incremental sync (cursors)
 
@@ -382,6 +401,10 @@ Token-UI-TokenScope/
 | Version | Notes |
 |---|---|
 | **v1.1.22** | **TokenScope for Windows:** the first Windows build of the app is attached to the release (`TokenScope-1.1.22-Windows-x64.zip` for most PCs, `-arm64.zip` for ARM PCs). **Codex compressed sessions:** Codex 0.173+ compresses sessions once they go cold (`.jsonl` → `.jsonl.zst`); these are now read too, each once, so usage stays complete and keys don't change. **Codex forks no longer counted twice:** a forked session or subagent starts its log with a copy of its parent's turns, which was counted again. Those copies are now skipped, and the ones already stored are removed once at launch, after a safety snapshot (the removal reaches your other Macs through sync; a backup import leaves them out too). **GPT-6.2 prices:** gpt-6.2-astra and gpt-6.2-sol get their list prices, and their records that carried the fallback cost are re-priced. **Faster reading:** very long log lines (Codex keeps screenshots inline) no longer slow a rescan down, e.g. a 274 MB log now parses in 0.5 s instead of 9 s. The Windows exporter (`TokenScopeExport-windows-1.0.3.zip`) gets the same Codex fixes and prices. |
+| **Windows 1.1.22** | Matches the macOS Codex update. Reads the compressed `.jsonl.zst` sessions Codex 0.173+ creates, with keys unchanged by compression. A forked session or subagent's copies of its parent's turns are no longer counted twice. Adds the GPT-6.2 Astra and Sol default prices, and log reading is faster. |
+| **Windows 1.1.21.5** | Matches the macOS v1.1.21 backup cost repair. New imports use the local pricing table for records charged at the generic fallback rates. A one-time repair updates existing local fallback-priced records for models still using default prices, with a recovery snapshot in `%LOCALAPPDATA%\TokenScope\Backups`. WebDAV records keep the originating device’s cost. |
+| **Windows 1.1.21.4** | Redesigned the Windows app around the icon’s cyan and violet palette. The overview pairs total tokens with an interactive usage curve. Switch time ranges from the header and inspect values with the pointer or arrow keys. Page and chart transitions respect the system’s reduced-motion setting. |
+| **Windows 1.1.21.3** | The overview highlights peak token usage and shows each tool’s token count and share in a ring chart. The Windows app now uses a jade and warm-neutral palette across navigation, usage records, budgets, sync and settings. |
 | **v1.1.21** | **WebDAV sync between Macs:** the new **Sync** screen combines the usage statistics of several Macs through your own WebDAV storage (Jianguoyun, Nextcloud, a NAS, …), on demand or automatically every 5 to 60 minutes. Each Mac writes only its own files, one per week, so syncs running at the same time never overwrite each other. A missing file never deletes anything, and a cleared or reinstalled Mac gets its history back on its first sync. The password is kept in the Keychain, and plain `http://` is allowed only on the local network. Budgets aren't synced. Costs travel with the records, so every Mac shows the same totals. **Imported costs fixed:** records imported from an older Windows exporter that had no price for their model carried the $3 / $15 / $0.30 fallback cost. They are re-priced once with the default prices, after a safety snapshot; models whose price you edited are left alone. Later imports give such records this Mac's price. |
 | **v1.1.20** | **Antigravity support:** usage from Google Antigravity is now tracked, from both the desktop app (`~/.gemini/antigravity`) and the `agy` CLI (`~/.gemini/antigravity-cli`). Each conversation is a SQLite database whose model calls are stored as protobuf, read by a built-in decoder. Every model call is counted once, including thinking tokens and cache reads, and a failed attempt with usage of its own is counted too. Desktop and CLI records are tagged `antigravity` / `antigravity-cli`, so the two can be told apart. Default prices cover Gemini 4 Neon, Carbon, Argon and Hydrogen, Gemini 3.8 Flash and the Claude models Antigravity offers, at their standard list prices. The Windows exporter (now `TokenScopeExport-windows-1.0.2.zip`) exports Antigravity usage as well. |
 | **v1.1.19** | **DeepSeek Harness support:** usage from DeepSeek Harness sessions (`~/.dsh/sessions`, or `$DSH_HOME/sessions`) is now tracked. Its zstd-compressed session logs are read by a built-in decoder. Every billed request is counted once: final replies, failed or retried attempts, and context compaction. Forked sessions don't count their parent's history again, and older log generations kept after a migration are skipped. **Current prices:** default rows now cover current Claude, OpenAI, GLM, DeepSeek, MiMo and Kimi models at their official list prices (USD per million tokens). On upgrade, rows your table lacks are added once and your own prices are never overwritten. **Fairer history:** records that were priced at the $3 / $15 / $0.30 fallback because their model had no price yet are re-priced once that model gets one. A safety snapshot is taken first, and editing an existing price still only affects records read afterwards. The Windows exporter (now `TokenScopeExport-windows-1.0.1.zip`) carries the same default prices. |

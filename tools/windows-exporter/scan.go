@@ -27,6 +27,9 @@ const (
 	kindCodex                           // a Codex home (`sessions/`, `archived_sessions/`)
 	kindOpenCode                        // an OpenCode database file
 	kindAntigravity                     // Antigravity's ~/.gemini, an app-data or conversations folder, or one database
+	kindOpenClaw
+	kindZCode
+	kindHermes
 )
 
 // Location is one place usage is read from.
@@ -48,6 +51,7 @@ type LocationResult struct {
 type options struct {
 	account string
 	prices  []Price
+	readLog func(string, func([]byte)) error
 }
 
 // defaultLocations lists where each tool keeps its usage on this OS. Missing ones are reported as
@@ -147,6 +151,10 @@ func pathKey(path string) string {
 // matching the Mac app's upserts: Claude Code repeats a message on several lines as it streams,
 // and only the last line carries the final output count.
 func collect(locations []Location, opts options) ([]Record, []LocationResult) {
+	readLog := opts.readLog
+	if readLog == nil {
+		readLog = readLines
+	}
 	byKey := map[string]Record{}
 	owner := map[string]int{}
 	readFiles := map[string]bool{}
@@ -159,8 +167,15 @@ func collect(locations []Location, opts options) ([]Record, []LocationResult) {
 		}
 		var err error
 		switch location.Kind {
-		case kindClaude, kindCowork:
+		case kindClaude, kindCowork, kindOpenClaw, kindZCode:
 			account := opts.account
+			parse := parseClaudeLine
+			switch location.Kind {
+			case kindOpenClaw:
+				parse = parseOpenClawLine
+			case kindZCode:
+				parse = parseZCodeLine
+			}
 			if location.Kind == kindCowork {
 				account += " · Cowork"
 			}
@@ -168,8 +183,8 @@ func collect(locations []Location, opts options) ([]Record, []LocationResult) {
 			files, results[i].Found, err = jsonlFiles(location, readFiles)
 			for _, file := range files {
 				results[i].Files++
-				err = errors.Join(err, readLines(file, func(line []byte) {
-					if r, ok := parseClaudeLine(line, file, account, opts.prices); ok {
+				err = errors.Join(err, readLog(file, func(line []byte) {
+					if r, ok := parse(line, file, account, opts.prices); ok {
 						add(r)
 					}
 				}))
@@ -182,7 +197,7 @@ func collect(locations []Location, opts options) ([]Record, []LocationResult) {
 				// The model is announced once per turn in a turn_context line; carry it forward. A
 				// forked session's log opens with copies of its parent's turns: skip their usage.
 				model, inherited := "", false
-				err = errors.Join(err, readLines(file, func(line []byte) {
+				err = errors.Join(err, readLog(file, func(line []byte) {
 					if r, ok := parseCodexLine(line, file, opts.account, model, opts.prices); ok {
 						if !inherited {
 							add(r)
@@ -195,10 +210,16 @@ func collect(locations []Location, opts options) ([]Record, []LocationResult) {
 					}
 				}))
 			}
-		case kindOpenCode:
+		case kindOpenCode, kindHermes:
 			if _, statErr := os.Stat(location.Path); statErr == nil {
 				results[i].Found, results[i].Files = true, 1
-				err = readOpenCode(location.Path, opts, add)
+				if location.Kind == kindHermes {
+					err = readHermes(location.Path, opts, add)
+				} else {
+					err = readOpenCode(location.Path, opts, add)
+				}
+			} else if !os.IsNotExist(statErr) {
+				err = statErr
 			}
 		case kindAntigravity:
 			var databases []string
@@ -242,13 +263,20 @@ func jsonlFiles(location Location, readFiles map[string]bool) ([]string, bool, e
 	found := false
 	walk := func(root string, recursive bool, keep func(string) bool) {
 		info, err := os.Stat(root)
-		if err != nil || !info.IsDir() {
+		if err != nil {
+			if !os.IsNotExist(err) {
+				walkErr = errors.Join(walkErr, err)
+			}
+			return
+		}
+		if !info.IsDir() {
 			return
 		}
 		found = true
-		walkErr = errors.Join(walkErr, filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		traversalErr := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
-				return nil // unreadable entry: skip it, keep going
+				walkErr = errors.Join(walkErr, err)
+				return nil
 			}
 			if d.IsDir() {
 				if !recursive && path != root {
@@ -262,9 +290,14 @@ func jsonlFiles(location Location, readFiles map[string]bool) ([]string, bool, e
 				files = append(files, path)
 			}
 			return nil
-		}))
+		})
+		walkErr = errors.Join(walkErr, traversalErr)
 	}
 	switch location.Kind {
+	case kindOpenClaw:
+		walk(location.Path, true, func(path string) bool { return filepath.Base(filepath.Dir(path)) == "sessions" })
+	case kindZCode:
+		walk(location.Path, false, func(string) bool { return true })
 	case kindClaude:
 		walk(location.Path, true, func(string) bool { return true })
 	case kindCowork:

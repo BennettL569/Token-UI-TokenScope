@@ -2,7 +2,7 @@
 
 A small standalone program for computers that can't run TokenScope, such as a Windows PC. It reads
 that machine's local usage logs for Claude Code, Claude Desktop's Cowork sessions, Codex,
-OpenCode and Antigravity, and writes one TokenScope full-backup file (`tokenscope-backup`, format 1). The Mac app
+OpenCode, Antigravity, MiniMax Code and Kimi Code, and writes one TokenScope full-backup file (`tokenscope-backup`, format 1). The Mac app
 imports that file from **Export / Import → Import backup…**. An import only adds records the Mac
 doesn't have yet, so the same machine can be exported and imported again at any time.
 
@@ -17,6 +17,8 @@ End-user instructions (Chinese) are in [README.txt](README.txt), which ships in 
 | Codex | `%USERPROFILE%\.codex\sessions\**\*.jsonl` and `archived_sessions\*.jsonl`, plus the `.jsonl.zst` files Codex 0.173+ compresses cold sessions into, or under `CODEX_HOME` if set |
 | OpenCode | `%USERPROFILE%\.local\share\opencode\opencode.db`; `XDG_DATA_HOME`, `%APPDATA%` and `%LOCALAPPDATA%` are also checked |
 | Antigravity (desktop app and `agy` CLI) | `%USERPROFILE%\.gemini\antigravity\conversations\*.db` and `%USERPROFILE%\.gemini\antigravity-cli\conversations\*.db`, plus any other `.gemini\*\conversations` folder. One SQLite database per conversation; each model call is a protobuf row of `gen_metadata`. |
+| MiniMax Code (desktop app and `mcode` CLI) | `%USERPROFILE%\.minimax\v2\sqlite\runtime-state.sqlite` (both share it), or under `MINIMAX_DATA_DIR` if set, plus any `%USERPROFILE%\.minimax-<name>` data folder. Each assistant message with usage is a row of `local_runtime_token_usage`. |
+| Kimi Code (`kimi` CLI and the Kimi desktop app) | `sessions\**\wire.jsonl` under the CLI's `%USERPROFILE%\.kimi-code` (or `KIMI_CODE_HOME`) and the desktop agent's `%APPDATA%\kimi-desktop\daimon-share\daimon\runtime\kimi-code\home`. Each model request is a `usage.record` line; a `kimi fork` copies its parent's lines, which are keyed by content and so count once. |
 
 Claude Desktop's ordinary chats keep no token usage on the device, so there is nothing to export
 for them. The program also runs on macOS and Linux, using those platforms' paths.
@@ -29,7 +31,8 @@ still read.
 ## Keeping it in step with the Mac app
 
 The parsers are ports of `LocalUsageParser` (Claude, Codex, OpenCode), `AntigravityUsageAdapter`,
-`PricingEngine.estimate`, `Dedupe.makeKey`, `CodexDedupeKey` and `CodexFork` (a forked Codex
+`MiniMaxCodeUsageAdapter`, `KimiCodeUsage`, `PricingEngine.estimate`, `Dedupe.makeKey`,
+`CodexDedupeKey` and `CodexFork` (a forked Codex
 session's copy of its parent's turns is skipped). A record exported here must equal what the Mac
 app derives from the same log: same token buckets, model, request id and dedupe key, with the last line of a
 streamed message winning. Otherwise an import would double count or disagree with the Mac.

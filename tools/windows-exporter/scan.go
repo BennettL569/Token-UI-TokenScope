@@ -30,6 +30,9 @@ const (
 	kindOpenClaw
 	kindZCode
 	kindHermes
+	kindMiniMax // a MiniMax Code data folder (~/.minimax), or its runtime-state.sqlite
+	kindKimi    // a Kimi Code home (`sessions/`): the CLI's or the desktop app's
+	// The Windows app saves the sources a user adds with these values: add new kinds at the end.
 )
 
 // Location is one place usage is read from.
@@ -94,6 +97,15 @@ func defaultLocations() []Location {
 	gemini := filepath.Join(home, ".gemini")
 	for _, path := range []string{filepath.Join(gemini, "antigravity"), filepath.Join(gemini, "antigravity-cli"), gemini} {
 		locations = append(locations, Location{"Antigravity", kindAntigravity, path})
+	}
+
+	// MiniMax Code: the desktop app and the mcode CLI share one data folder.
+	for _, dir := range miniMaxDataDirs(home) {
+		locations = append(locations, Location{"MiniMax Code", kindMiniMax, dir})
+	}
+	// Kimi Code: the CLI's home and the desktop app's, read as one tool.
+	for _, dir := range kimiHomes(home) {
+		locations = append(locations, Location{"Kimi Code", kindKimi, dir})
 	}
 	return dedupeLocations(locations)
 }
@@ -231,6 +243,31 @@ func collect(locations []Location, opts options) ([]Record, []LocationResult) {
 					err = errors.Join(err, readAntigravity(db, opts, add))
 				}
 			}
+		case kindMiniMax:
+			if db, ok := miniMaxDatabase(location.Path); ok {
+				results[i].Found = true
+				// A linked data folder (~/.mavis → ~/.minimax) is the same database.
+				resolved := db
+				if path, linkErr := filepath.EvalSymlinks(db); linkErr == nil {
+					resolved = path
+				}
+				if key := pathKey(resolved); !readFiles[key] {
+					readFiles[key] = true
+					results[i].Files++
+					err = readMiniMax(db, opts, add)
+				}
+			}
+		case kindKimi:
+			var files []string
+			files, results[i].Found, err = jsonlFiles(location, readFiles)
+			for _, file := range files {
+				results[i].Files++
+				err = errors.Join(err, readLog(file, func(line []byte) {
+					if r, ok := parseKimiWireLine(line, file, opts.account, opts.prices); ok {
+						add(r)
+					}
+				}))
+			}
 		}
 		results[i].Err = err
 	}
@@ -257,6 +294,7 @@ func collect(locations []Location, opts options) ([]Record, []LocationResult) {
 //     repeats the same messages.
 //   - Codex: `sessions/**/*.jsonl` plus `archived_sessions/*.jsonl`, and the `.jsonl.zst` Codex
 //     (0.173+) turns a session into once it goes cold.
+//   - Kimi Code: each agent's `wire.jsonl` under `sessions/`; the other logs there carry no usage.
 func jsonlFiles(location Location, readFiles map[string]bool) ([]string, bool, error) {
 	var files []string
 	var walkErr error
@@ -306,6 +344,8 @@ func jsonlFiles(location Location, readFiles map[string]bool) ([]string, bool, e
 	case kindCodex:
 		walk(filepath.Join(location.Path, "sessions"), true, func(string) bool { return true })
 		walk(filepath.Join(location.Path, "archived_sessions"), false, func(string) bool { return true })
+	case kindKimi:
+		walk(filepath.Join(location.Path, "sessions"), true, func(path string) bool { return filepath.Base(path) == "wire.jsonl" })
 	}
 	sort.Strings(files)
 	unique := files[:0]

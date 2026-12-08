@@ -1,8 +1,8 @@
 //go:build !desktop
 
 // Command TokenScopeExport collects AI coding-tool token usage on this computer (Claude Code,
-// Claude Desktop's Cowork, Codex, OpenCode, Antigravity) into one TokenScope backup file that the TokenScope Mac
-// app imports from Export / Import → Import backup….
+// Claude Desktop's Cowork, Codex, OpenCode, Antigravity, MiniMax Code, Kimi Code) into one
+// TokenScope backup file that the TokenScope Mac app imports from Export / Import → Import backup….
 package main
 
 import (
@@ -22,7 +22,7 @@ func (m *multiFlag) String() string     { return strings.Join(*m, ", ") }
 func (m *multiFlag) Set(v string) error { *m = append(*m, v); return nil }
 
 func main() {
-	var claudeDirs, codexDirs, openCodeDBs, antigravityDirs multiFlag
+	var claudeDirs, codexDirs, openCodeDBs, antigravityDirs, miniMaxDirs, kimiDirs multiFlag
 	out := flag.String("out", "", "output file or folder (default: next to this program)")
 	label := flag.String("label", "", `account label stored on every record (default "Windows · <computer name>")`)
 	pricingPath := flag.String("pricing", "", "pricing table: pricing.json or a TokenScope full backup (default: pricing.json next to this program)")
@@ -30,11 +30,14 @@ func main() {
 	flag.Var(&codexDirs, "codex", "extra Codex home folder to read (repeatable)")
 	flag.Var(&openCodeDBs, "opencode", "extra OpenCode opencode.db to read (repeatable)")
 	flag.Var(&antigravityDirs, "antigravity", "extra Antigravity folder to read: a .gemini folder, an app-data or conversations folder, or one conversation .db (repeatable)")
-	noDefaults := flag.Bool("no-defaults", false, "read only the folders given with -claude / -codex / -opencode / -antigravity")
+	flag.Var(&miniMaxDirs, "minimax", "extra MiniMax Code data folder (like .minimax) or runtime-state.sqlite to read (repeatable)")
+	flag.Var(&kimiDirs, "kimi", "extra Kimi Code home folder (like .kimi-code, holding sessions) to read (repeatable)")
+	noDefaults := flag.Bool("no-defaults", false, "read only the folders given with -claude / -codex / -opencode / -antigravity / -minimax / -kimi")
 	noPause := flag.Bool("no-pause", false, "exit without waiting for Enter")
 	flag.Parse()
 
-	code := run(*out, *label, *pricingPath, claudeDirs, codexDirs, openCodeDBs, antigravityDirs, *noDefaults, !*noPause)
+	extra := extraLocations{claude: claudeDirs, codex: codexDirs, openCode: openCodeDBs, antigravity: antigravityDirs, miniMax: miniMaxDirs, kimi: kimiDirs}
+	code := run(*out, *label, *pricingPath, extra, *noDefaults, !*noPause)
 	if !*noPause {
 		fmt.Print("\n按回车键退出…")
 		bufio.NewReader(os.Stdin).ReadString('\n')
@@ -42,7 +45,12 @@ func main() {
 	os.Exit(code)
 }
 
-func run(out, label, pricingPath string, claudeDirs, codexDirs, openCodeDBs, antigravityDirs []string, noDefaults, interactive bool) int {
+// extraLocations are the folders and databases given on the command line, per tool.
+type extraLocations struct {
+	claude, codex, openCode, antigravity, miniMax, kimi []string
+}
+
+func run(out, label, pricingPath string, extra extraLocations, noDefaults, interactive bool) int {
 	fmt.Printf("TokenScope 用量导出工具 %s\n\n", version)
 	host, _ := os.Hostname()
 	if label == "" {
@@ -57,17 +65,23 @@ func run(out, label, pricingPath string, claudeDirs, codexDirs, openCodeDBs, ant
 	if !noDefaults {
 		locations = defaultLocations()
 	}
-	for _, dir := range claudeDirs {
+	for _, dir := range extra.claude {
 		locations = append(locations, Location{"Claude Code", kindClaude, dir})
 	}
-	for _, dir := range codexDirs {
+	for _, dir := range extra.codex {
 		locations = append(locations, Location{"Codex", kindCodex, dir})
 	}
-	for _, db := range openCodeDBs {
+	for _, db := range extra.openCode {
 		locations = append(locations, Location{"OpenCode", kindOpenCode, db})
 	}
-	for _, dir := range antigravityDirs {
+	for _, dir := range extra.antigravity {
 		locations = append(locations, Location{"Antigravity", kindAntigravity, dir})
+	}
+	for _, dir := range extra.miniMax {
+		locations = append(locations, Location{"MiniMax Code", kindMiniMax, dir})
+	}
+	for _, dir := range extra.kimi {
+		locations = append(locations, Location{"Kimi Code", kindKimi, dir})
 	}
 	locations = dedupeLocations(locations)
 

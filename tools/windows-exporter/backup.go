@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-const version = "1.0.3" // standalone exporter version
+const version = "1.0.4" // standalone exporter version
 
 type Budget struct {
 	Period     string  `json:"period"`

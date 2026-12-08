@@ -78,8 +78,10 @@ struct RecentUsageView: View {
                 Text(lang.select("Recent Detail", "最近明细"))
                     .font(.headline)
                 Table(records) {
+                    TableColumn(lang.select("Time", "时间")) { Text(TimeFormatting.short($0.timestamp)).monospacedDigit().lineLimit(1) }
+                        .width(min: 80, ideal: 88)
                     TableColumn(lang.select("Tool", "工具")) { Text($0.source.rawValue).lineLimit(1) }
-                    TableColumn(lang.select("Model", "模型")) { Text($0.model).lineLimit(1).minimumScaleFactor(0.7) }
+                    TableColumn(lang.select("Model", "模型")) { Text(ModelName.display($0.model)).lineLimit(1).minimumScaleFactor(0.7).help($0.model) }
                     TableColumn("Tokens") { Text("\($0.totalTokens)").monospacedDigit() }
                     TableColumn(lang.select("Cost", "费用")) { Text(DecimalFormatting.currency($0.estimatedCost)).monospacedDigit() }
                 }
@@ -104,22 +106,29 @@ struct UsageDetailView: View {
             RangeFilterBar()
             GlassPanel {
                 Table(filteredRecordsSnapshot, selection: $selected) {
-                    TableColumn(lang.select("Tool", "工具")) { Text($0.source.rawValue) }
-                    TableColumn(lang.select("Account", "账号")) { Text($0.accountId).lineLimit(1).minimumScaleFactor(0.75) }
-                    TableColumn("API Key") { Text($0.apiKeyHash).lineLimit(1).minimumScaleFactor(0.75) }
-                    TableColumn(lang.select("Model", "模型")) { Text($0.model).lineLimit(1).minimumScaleFactor(0.75) }
-                    TableColumn(lang.select("Input", "输入")) { Text("\($0.inputTokens)").monospacedDigit() }
-                    TableColumn(lang.select("Output", "输出")) { Text("\($0.outputTokens)").monospacedDigit() }
-                    TableColumn(lang.select("Cache Read", "缓存读取")) { Text("\($0.cacheReadTokens)").monospacedDigit().foregroundStyle($0.cacheReadTokens > 0 ? Color.neonBlue : Color.scopeTextMuted) }
-                    TableColumn(lang.select("Cache Create", "缓存创建")) { record in
-                        if record.showsCacheCreation {
-                            Text("\(record.cacheCreationTokens)").monospacedDigit().foregroundStyle(record.cacheCreationTokens > 0 ? Color.neonPurple : Color.scopeTextMuted)
-                        } else {
-                            Text(verbatim: "N/A").monospacedDigit().foregroundStyle(Color.scopeTextMuted)
-                        }
+                    // A table takes at most ten columns at one level, hence the groups.
+                    Group {
+                        TableColumn(lang.select("Time", "时间")) { (record: UsageRecord) in Text(TimeFormatting.full(record.timestamp)).monospacedDigit().lineLimit(1) }
+                            .width(min: 132, ideal: 142)
+                        TableColumn(lang.select("Tool", "工具")) { (record: UsageRecord) in Text(record.source.rawValue) }
+                        TableColumn(lang.select("Account", "账号")) { (record: UsageRecord) in Text(record.accountId).lineLimit(1).minimumScaleFactor(0.75) }
+                        TableColumn("API Key") { (record: UsageRecord) in Text(record.apiKeyHash).lineLimit(1).minimumScaleFactor(0.75) }
+                        TableColumn(lang.select("Model", "模型")) { (record: UsageRecord) in Text(ModelName.display(record.model)).lineLimit(1).minimumScaleFactor(0.75).help(record.model) }
                     }
-                    TableColumn(lang.select("Total", "总量")) { Text("\($0.totalTokens)").monospacedDigit() }
-                    TableColumn(lang.select("Cost", "费用")) { Text(DecimalFormatting.currency($0.estimatedCost)).monospacedDigit() }
+                    Group {
+                        TableColumn(lang.select("Input", "输入")) { (record: UsageRecord) in Text("\(record.inputTokens)").monospacedDigit() }
+                        TableColumn(lang.select("Output", "输出")) { (record: UsageRecord) in Text("\(record.outputTokens)").monospacedDigit() }
+                        TableColumn(lang.select("Cache Read", "缓存读取")) { (record: UsageRecord) in Text("\(record.cacheReadTokens)").monospacedDigit().foregroundStyle(record.cacheReadTokens > 0 ? Color.neonBlue : Color.scopeTextMuted) }
+                        TableColumn(lang.select("Cache Create", "缓存创建")) { (record: UsageRecord) in
+                            if record.showsCacheCreation {
+                                Text("\(record.cacheCreationTokens)").monospacedDigit().foregroundStyle(record.cacheCreationTokens > 0 ? Color.neonPurple : Color.scopeTextMuted)
+                            } else {
+                                Text(verbatim: "N/A").monospacedDigit().foregroundStyle(Color.scopeTextMuted)
+                            }
+                        }
+                        TableColumn(lang.select("Total", "总量")) { (record: UsageRecord) in Text("\(record.totalTokens)").monospacedDigit() }
+                        TableColumn(lang.select("Cost", "费用")) { (record: UsageRecord) in Text(DecimalFormatting.currency(record.estimatedCost)).monospacedDigit() }
+                    }
                 }
                 .frame(minHeight: 480)
             }

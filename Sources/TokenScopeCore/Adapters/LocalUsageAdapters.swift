@@ -214,7 +214,8 @@ public enum LocalUsageParser {
     ///
     /// The per-message `id` (a unique primary key) is used as the dedupe id: several messages can
     /// share one `request_id`, so keying on `request_id` would collapse them and undercount tokens.
-    public static func parseQoderMessageRow(tool: ToolKind = .qoder, id: String, sessionId: String, tokenInfo: String, modelInfo: String?, gmtCreate: Double, fallbackModel: String? = nil, modelAliases: [String: String] = [:], rawSource: String, pricing: [ModelPricing]) -> UsageRecord? {
+    /// Qoder CN's records keep the key namespace they had as a tool of their own (`QoderEdition`).
+    public static func parseQoderMessageRow(edition: QoderEdition = .international, id: String, sessionId: String, tokenInfo: String, modelInfo: String?, gmtCreate: Double, fallbackModel: String? = nil, modelAliases: [String: String] = [:], rawSource: String, pricing: [ModelPricing]) -> UsageRecord? {
         guard let parsed = parseJSONObject(tokenInfo) else { return nil }
 
         // Pull raw counts out of one dictionary. `cachedSubset` is the OpenAI cache-read that lives
@@ -269,7 +270,8 @@ public enum LocalUsageParser {
         let model = modelAliases[resolvedAlias] ?? resolvedAlias
 
         let timestamp = Date(timeIntervalSince1970: normalizedEpoch(gmtCreate))
-        var record = UsageRecord(source: tool, accountId: sessionId, apiKeyHash: provider ?? "local-\(tool.rawValue.lowercased())", model: model, timestamp: timestamp, inputTokens: input, outputTokens: output, cacheTokens: cache, cacheCreationTokens: cacheWrite, requestId: id, rawSource: rawSource)
+        let key = Dedupe.makeKey(namespace: edition.keyNamespace, requestId: id, timestamp: timestamp, model: model, inputTokens: input, outputTokens: output, cacheTokens: cache, rawSource: rawSource)
+        var record = UsageRecord(source: .qoder, accountId: sessionId, apiKeyHash: provider ?? edition.localIdentity, model: model, timestamp: timestamp, inputTokens: input, outputTokens: output, cacheTokens: cache, cacheCreationTokens: cacheWrite, requestId: id, dedupeKey: key, rawSource: rawSource)
         // Cost may be a flat number on the usage/parsed object, or a nested {cost:{total:..}}
         // breakdown (the OpenClaw shape). Prefer a source-provided cost; otherwise estimate.
         let costKeys = ["cost", "costUSD", "cost_usd", "estimatedCost", "estimated_cost", "total_cost", "totalCost"]
@@ -567,7 +569,11 @@ public enum FileDiscovery {
         if let recursiveRange = pattern.range(of: "/**/") {
             let root = String(pattern[..<recursiveRange.lowerBound])
             let suffix = String(pattern[recursiveRange.upperBound...])
-            guard suffix.hasPrefix("*.") else { return nil }
+            guard suffix.hasPrefix("*.") else {
+                // `root/**/name`: every file of exactly that name below `root` (Kimi's `wire.jsonl`).
+                guard !suffix.isEmpty, !suffix.contains("/"), !suffix.contains("*") else { return nil }
+                return enumerateFiles(root: root, extensions: ["/" + suffix], limit: limit)
+            }
             let ext = String(suffix.dropFirst(1))
             return enumerateFiles(root: root, extensions: [ext], limit: limit)
         }

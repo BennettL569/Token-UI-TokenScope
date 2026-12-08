@@ -131,8 +131,14 @@ public struct BackupImportPreview: Sendable {
     }
 
     /// Re-keys a Codex record still in the old full-path form (`CodexDedupeKey`) so it matches the
-    /// keys this database uses; anything else is returned unchanged.
+    /// keys this database uses, and gives a record of a merged tool (`ToolKind.mergedRawValues`) the
+    /// name of the tool it merged into, keeping its key; anything else is returned unchanged.
     static func normalized(_ record: UsageBackup.Record) -> UsageBackup.Record {
+        if let tool = ToolKind.mergedRawValues[record.source] {
+            var copy = record
+            copy.source = tool.rawValue
+            return copy
+        }
         guard record.source == ToolKind.codeX.rawValue, let requestId = record.requestId,
               let migrated = CodexDedupeKey.migratedRequestId(requestId, rawSource: record.rawSource) else { return record }
         var copy = record

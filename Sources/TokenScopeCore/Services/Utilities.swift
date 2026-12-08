@@ -3,11 +3,17 @@ import Foundation
 
 public enum Dedupe {
     public static func makeKey(source: ToolKind, requestId: String?, timestamp: Date, model: String, inputTokens: Int, outputTokens: Int, cacheTokens: Int, rawSource: String) -> String {
+        makeKey(namespace: source.rawValue, requestId: requestId, timestamp: timestamp, model: model, inputTokens: inputTokens, outputTokens: outputTokens, cacheTokens: cacheTokens, rawSource: rawSource)
+    }
+
+    /// The same key under a tool name other than the record's own: records of a tool merged into
+    /// another one keep the keys they were stored under (see `QoderEdition.keyNamespace`).
+    public static func makeKey(namespace: String, requestId: String?, timestamp: Date, model: String, inputTokens: Int, outputTokens: Int, cacheTokens: Int, rawSource: String) -> String {
         if let requestId, !requestId.isEmpty {
-            return "\(source.rawValue)::request::\(requestId)"
+            return "\(namespace)::request::\(requestId)"
         }
-        let payload = "\(timestamp.timeIntervalSince1970)|\(model)|\(inputTokens)|\(outputTokens)|\(cacheTokens)|\(source.rawValue)|\(rawSource)"
-        return "\(source.rawValue)::fallback::\(sha256(payload))"
+        let payload = "\(timestamp.timeIntervalSince1970)|\(model)|\(inputTokens)|\(outputTokens)|\(cacheTokens)|\(namespace)|\(rawSource)"
+        return "\(namespace)::fallback::\(sha256(payload))"
     }
 
     public static func sha256(_ value: String) -> String {
@@ -29,5 +35,54 @@ public enum DecimalFormatting {
     public static func currency(_ value: Decimal) -> String {
         let number = NSDecimalNumber(decimal: value)
         return String(format: "$%.4f", number.doubleValue)
+    }
+}
+
+/// How a record's time is shown: local time, 24-hour, the same in both languages.
+public enum TimeFormatting {
+    // DateFormatter formats thread-safely; allocating one per table row would not be cheap.
+    nonisolated(unsafe) private static let fullFormatter = formatter("yyyy-MM-dd HH:mm:ss")
+    nonisolated(unsafe) private static let shortFormatter = formatter("MM-dd HH:mm")
+
+    /// `2026-12-09 14:03:27`
+    public static func full(_ date: Date) -> String { fullFormatter.string(from: date) }
+    /// `12-09 14:03`
+    public static func short(_ date: Date) -> String { shortFormatter.string(from: date) }
+
+    private static func formatter(_ format: String) -> DateFormatter {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.timeZone = .autoupdatingCurrent
+        formatter.dateFormat = format
+        return formatter
+    }
+}
+
+/// How a model is named on screen. Tools spell one model differently: gateways put the provider in
+/// front (`moonshotai/kimi-k2.6`), Qoder shows product names (`Kimi-K2.7-Code`), and Claude's ids use
+/// dashes where gateways use dots (`anthropic/claude-opus-4.7` is `claude-opus-4-7`). The display
+/// name drops the provider path, lowercases, and gives Claude models their Anthropic id without a
+/// snapshot date, so one model reads — and groups — the same in every tool.
+///
+/// Records keep the name their log carries: dedupe keys and pricing rows are matched on it.
+public enum ModelName {
+    public static func display(_ raw: String) -> String {
+        var name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let slash = name.lastIndex(of: "/"), name.index(after: slash) < name.endIndex {
+            name = String(name[name.index(after: slash)...])
+        }
+        name = name.lowercased()
+        if name.hasPrefix("claude-") { name = claudeId(name) }
+        return name.isEmpty ? raw : name
+    }
+
+    /// `claude-opus-4.7` → `claude-opus-4-7`; `claude-haiku-4-5-20251001` → `claude-haiku-4-5`.
+    private static func claudeId(_ name: String) -> String {
+        var parts = name.replacingOccurrences(of: ".", with: "-").split(separator: "-", omittingEmptySubsequences: false)
+        if parts.count > 2, let last = parts.last, last.count == 8, last.allSatisfy(\.isNumber) {
+            parts.removeLast()
+        }
+        return parts.joined(separator: "-")
     }
 }

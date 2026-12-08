@@ -109,6 +109,10 @@ public final class UsageStore: ObservableObject, @unchecked Sendable {
     private var autoRefreshTask: Task<Void, Never>?
     /// The running auto-sync loop, if any.
     private var autoSyncTask: Task<Void, Never>?
+    /// When the latest sync (automatic or manual) started; the auto-sync loop counts its interval from it.
+    private var lastSyncStarted: Date?
+    /// How often the auto-sync loop looks at the clock (see `restartAutoSyncTimer`).
+    static let autoSyncCheckSeconds: TimeInterval = 300
 
     static let syncSettingsDefaultsKey = "TokenScopeWebDAVSync"
     static let syncPasswordAccount = "webdav-sync"
@@ -177,7 +181,7 @@ public final class UsageStore: ObservableObject, @unchecked Sendable {
         self.widgetSummaryURL = widgetSummaryURL
         self.language = UserDefaults.standard.string(forKey: Self.languageDefaultsKey).flatMap(AppLanguage.init(rawValue:)) ?? .english
         self.autoRefreshEnabled = UserDefaults.standard.bool(forKey: Self.autoRefreshEnabledDefaultsKey)
-        self.autoRefreshInterval = UserDefaults.standard.string(forKey: Self.autoRefreshIntervalDefaultsKey).flatMap(RefreshInterval.init(rawValue:)) ?? .oneMinute
+        self.autoRefreshInterval = UserDefaults.standard.string(forKey: Self.autoRefreshIntervalDefaultsKey).flatMap(RefreshInterval.init(rawValue:)).flatMap { RefreshInterval.autoRefreshIntervals.contains($0) ? $0 : nil } ?? .oneMinute
         self.syncSettings = UserDefaults.standard.data(forKey: Self.syncSettingsDefaultsKey).flatMap { try? JSONDecoder().decode(WebDAVSyncSettings.self, from: $0) } ?? WebDAVSyncSettings()
         self.sources = Self.defaultSources()
         let calendar = Calendar.current
@@ -379,7 +383,7 @@ public final class UsageStore: ObservableObject, @unchecked Sendable {
     /// upgrading user's records for a new tool would be priced by the generic $3 / $15 fallback. Only
     /// tools added after this mechanism belong here: their rows cannot already be in — or have been
     /// deleted from — an older database, so the merge can't resurrect a row the user removed.
-    public static let toolsSeededWhenFirstSeen: Set<ToolKind> = [.deepSeekHarness, .antigravity]
+    public static let toolsSeededWhenFirstSeen: Set<ToolKind> = [.deepSeekHarness, .antigravity, .miniMaxCode, .kimiCode]
 
     /// The default `(tool, model)` pricing rows of `toolsSeededWhenFirstSeen` tools missing from
     /// `knownTools` (the tools a previous launch had already seen).
@@ -684,6 +688,7 @@ public final class UsageStore: ObservableObject, @unchecked Sendable {
         guard syncSettings.isConfigured, !isSyncing else { return }
         isSyncing = true
         defer { isSyncing = false }
+        lastSyncStarted = Date()
         await refreshAll()
         do {
             let settings = syncSettings
@@ -730,16 +735,26 @@ public final class UsageStore: ObservableObject, @unchecked Sendable {
         return (added, try await sync.publish(outgoing), incoming.unreadable.count)
     }
 
-    /// (Re)starts the auto-sync loop to match `syncSettings`, or stops it.
+    /// (Re)starts the auto-sync loop to match `syncSettings`, or stops it. A sync is due one interval
+    /// after the latest one started (a manual sync counts) or after the loop started. The loop reads
+    /// the wall clock every few minutes instead of sleeping through the whole interval: a sleep
+    /// stalls while the Mac sleeps, which would stretch a 12- or 24-hour interval into days.
     private func restartAutoSyncTimer() {
         autoSyncTask?.cancel()
         autoSyncTask = nil
         guard syncSettings.isConfigured, syncSettings.automatic else { return }
-        let seconds = syncSettings.interval.seconds
+        let interval = syncSettings.interval.seconds
+        let loopStarted = Date()
         autoSyncTask = Task { @MainActor [weak self] in
+            var anchor = loopStarted
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
-                if Task.isCancelled { return }
+                if let started = self?.lastSyncStarted, started > anchor { anchor = started }
+                let remaining = anchor.addingTimeInterval(interval).timeIntervalSinceNow
+                if remaining > 0 {
+                    try? await Task.sleep(nanoseconds: UInt64(min(remaining, UsageStore.autoSyncCheckSeconds) * 1_000_000_000))
+                    continue
+                }
+                anchor = Date()
                 // In a task of its own: restarting this loop must not cancel a running sync.
                 await Task { await self?.syncNow() }.value
             }
@@ -792,13 +807,18 @@ public final class UsageStore: ObservableObject, @unchecked Sendable {
         return records.filter { record in
             guard bounds.contains(record.timestamp) else { return false }
             if let tool, tool != record.source { return false }
-            if hasSearch {
-                return record.accountId.localizedCaseInsensitiveContains(search)
-                    || record.model.localizedCaseInsensitiveContains(search)
-                    || record.apiKeyHash.localizedCaseInsensitiveContains(search)
-            }
+            if hasSearch { return Self.recordMatchesSearch(record, search) }
             return true
         }
+    }
+
+    /// Whether a record's account, model (as stored or as displayed, see `ModelName`) or API key
+    /// label contains `search`.
+    static func recordMatchesSearch(_ record: UsageRecord, _ search: String) -> Bool {
+        record.accountId.localizedCaseInsensitiveContains(search)
+            || record.model.localizedCaseInsensitiveContains(search)
+            || record.apiKeyHash.localizedCaseInsensitiveContains(search)
+            || ModelName.display(record.model).localizedCaseInsensitiveContains(search)
     }
 
     public func aggregate(range: TimeRange? = nil, now: Date = Date()) -> AggregatedUsage {
@@ -893,11 +913,7 @@ public final class UsageStore: ObservableObject, @unchecked Sendable {
         for record in records {
             guard bounds.contains(record.timestamp) else { continue }
             if let selectedTool, selectedTool != record.source { continue }
-            if hasSearch {
-                guard record.accountId.localizedCaseInsensitiveContains(search)
-                    || record.model.localizedCaseInsensitiveContains(search)
-                    || record.apiKeyHash.localizedCaseInsensitiveContains(search) else { continue }
-            }
+            if hasSearch, !recordMatchesSearch(record, search) { continue }
             accumulate(&selected, record)
             var group = toolGroups[record.source] ?? AggregatedUsage()
             accumulate(&group, record)
@@ -1096,9 +1112,6 @@ public final class UsageStore: ObservableObject, @unchecked Sendable {
         ModelPricing(tool: .qoder, model: "qoder", inputPerMillion: 1, outputPerMillion: 3, cachePerMillion: 0.1),
         ModelPricing(tool: .qoder, model: "qmodel_latest", inputPerMillion: 1, outputPerMillion: 3, cachePerMillion: 0.1),
         ModelPricing(tool: .qoder, model: "claude-sonnet-4", inputPerMillion: 3, outputPerMillion: 15, cachePerMillion: 0.3),
-        ModelPricing(tool: .qoderCN, model: "qoder", inputPerMillion: 1, outputPerMillion: 3, cachePerMillion: 0.1),
-        ModelPricing(tool: .qoderCN, model: "qmodel_latest", inputPerMillion: 1, outputPerMillion: 3, cachePerMillion: 0.1),
-        ModelPricing(tool: .qoderCN, model: "claude-sonnet-4", inputPerMillion: 3, outputPerMillion: 15, cachePerMillion: 0.3),
         ModelPricing(tool: .zCode, model: "GLM-5.2", inputPerMillion: 0.6, outputPerMillion: 2.2, cachePerMillion: 0.11),
         ModelPricing(tool: .zCode, model: "GLM-5", inputPerMillion: 0.6, outputPerMillion: 2.2, cachePerMillion: 0.11),
         // DeepSeek Harness: DeepSeek's official peak prices, USD per 1M (cache-miss input / output /
@@ -1123,7 +1136,39 @@ public final class UsageStore: ObservableObject, @unchecked Sendable {
         ModelPricing(tool: .antigravity, model: "gemini-4-hydrogen", inputPerMillion: 1.5, outputPerMillion: 7.5, cachePerMillion: 0.075),
         ModelPricing(tool: .antigravity, model: "gemini-3.8-flash", inputPerMillion: 1.5, outputPerMillion: 7.5, cachePerMillion: 0.15),
         ModelPricing(tool: .antigravity, model: "claude-opus-5-5", inputPerMillion: 4, outputPerMillion: 20, cachePerMillion: 0.2),
-        ModelPricing(tool: .antigravity, model: "claude-sonnet-5-5", inputPerMillion: 2, outputPerMillion: 10, cachePerMillion: 0.1)
+        ModelPricing(tool: .antigravity, model: "claude-sonnet-5-5", inputPerMillion: 2, outputPerMillion: 10, cachePerMillion: 0.1),
+        // MiniMax Code: MiniMax's pay-as-you-go list prices (platform.minimax.io, 2026-12-08), USD per
+        // 1M (input / output / cache read). On a Token Plan the runtime reports no cost, so these
+        // estimate it. MiniMax-M3.1-Flash-Preview is a Token Plan model priced as MiniMax-M3.1-Flash.
+        ModelPricing(tool: .miniMaxCode, model: "MiniMax-M4", inputPerMillion: 0.8, outputPerMillion: 3.1, cachePerMillion: 0.05),
+        ModelPricing(tool: .miniMaxCode, model: "MiniMax-M3.1-Flash", inputPerMillion: 0.15, outputPerMillion: 0.6, cachePerMillion: 0.015),
+        ModelPricing(tool: .miniMaxCode, model: "MiniMax-M3.1-Flash-Preview", inputPerMillion: 0.15, outputPerMillion: 0.6, cachePerMillion: 0.015),
+        ModelPricing(tool: .miniMaxCode, model: "MiniMax-M3", inputPerMillion: 0.3, outputPerMillion: 1.2, cachePerMillion: 0.06),
+        ModelPricing(tool: .miniMaxCode, model: "MiniMax-M2.7", inputPerMillion: 0.3, outputPerMillion: 1.2, cachePerMillion: 0.06),
+        ModelPricing(tool: .miniMaxCode, model: "MiniMax-M2.7-highspeed", inputPerMillion: 0.6, outputPerMillion: 2.4, cachePerMillion: 0.06),
+        ModelPricing(tool: .miniMaxCode, model: "MiniMax-M2.5", inputPerMillion: 0.3, outputPerMillion: 1.2, cachePerMillion: 0.03),
+        ModelPricing(tool: .miniMaxCode, model: "MiniMax-M2.5-highspeed", inputPerMillion: 0.6, outputPerMillion: 2.4, cachePerMillion: 0.03),
+        ModelPricing(tool: .miniMaxCode, model: "MiniMax-M2.1", inputPerMillion: 0.3, outputPerMillion: 1.2, cachePerMillion: 0.03),
+        ModelPricing(tool: .miniMaxCode, model: "MiniMax-M2", inputPerMillion: 0.3, outputPerMillion: 1.2, cachePerMillion: 0.03),
+        // Kimi Code: Moonshot's API list prices (platform.kimi.ai, 2026-12-08), USD per 1M. The
+        // subscription's own model ids — the CLI's `kimi-code/<id>` (k3, kimi-for-coding, …) and the
+        // desktop agent's (k3-agent, k3d1-agent = K3.1, k2d8-preview = K2.8) — are priced as the API
+        // model each corresponds to; kimi-for-coding and K2.8 preview as kimi-k2.7-code.
+        ModelPricing(tool: .kimiCode, model: "kimi-k3.1-pro", inputPerMillion: 2, outputPerMillion: 10, cachePerMillion: 0.2),
+        ModelPricing(tool: .kimiCode, model: "kimi-k3.1-pro-highspeed", inputPerMillion: 4, outputPerMillion: 20, cachePerMillion: 0.2),
+        ModelPricing(tool: .kimiCode, model: "kimi-k3", inputPerMillion: 3, outputPerMillion: 15, cachePerMillion: 0.3),
+        ModelPricing(tool: .kimiCode, model: "kimi-k2.7-code", inputPerMillion: 0.95, outputPerMillion: 4, cachePerMillion: 0.19),
+        ModelPricing(tool: .kimiCode, model: "kimi-k2.7-code-highspeed", inputPerMillion: 1.9, outputPerMillion: 8, cachePerMillion: 0.38),
+        ModelPricing(tool: .kimiCode, model: "kimi-k2.6", inputPerMillion: 0.95, outputPerMillion: 4, cachePerMillion: 0.16),
+        ModelPricing(tool: .kimiCode, model: "k3.1-pro", inputPerMillion: 2, outputPerMillion: 10, cachePerMillion: 0.2),
+        ModelPricing(tool: .kimiCode, model: "k3.1-pro-highspeed", inputPerMillion: 4, outputPerMillion: 20, cachePerMillion: 0.2),
+        ModelPricing(tool: .kimiCode, model: "k3", inputPerMillion: 3, outputPerMillion: 15, cachePerMillion: 0.3),
+        ModelPricing(tool: .kimiCode, model: "k3-256k", inputPerMillion: 3, outputPerMillion: 15, cachePerMillion: 0.3),
+        ModelPricing(tool: .kimiCode, model: "kimi-for-coding", inputPerMillion: 0.95, outputPerMillion: 4, cachePerMillion: 0.19),
+        ModelPricing(tool: .kimiCode, model: "kimi-for-coding-highspeed", inputPerMillion: 1.9, outputPerMillion: 8, cachePerMillion: 0.38),
+        ModelPricing(tool: .kimiCode, model: "k3-agent", inputPerMillion: 3, outputPerMillion: 15, cachePerMillion: 0.3),
+        ModelPricing(tool: .kimiCode, model: "k3d1-agent", inputPerMillion: 2, outputPerMillion: 10, cachePerMillion: 0.2),
+        ModelPricing(tool: .kimiCode, model: "k2d8-preview", inputPerMillion: 0.95, outputPerMillion: 4, cachePerMillion: 0.19)
     ]
 }
 

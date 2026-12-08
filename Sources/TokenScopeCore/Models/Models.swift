@@ -6,11 +6,25 @@ public enum ToolKind: String, Codable, CaseIterable, Identifiable, Sendable {
     case hermes = "Hermes"
     case openClaw = "OpenClaw"
     case openCode = "OpenCode"
+    /// Both editions: Qoder and Qoder CN (see `QoderEdition`).
     case qoder = "Qoder"
-    case qoderCN = "QoderCN"
     case zCode = "ZCode"
     case deepSeekHarness = "DeepSeekHarness"
     case antigravity = "Antigravity"
+    /// MiniMax Code: the desktop app and the `mcode` CLI.
+    case miniMaxCode = "MiniMaxCode"
+    /// Kimi Code: the `kimi` CLI and the Kimi desktop app's agent.
+    case kimiCode = "KimiCode"
+
+    /// Names earlier versions stored for a tool that has since been merged into another one. Qoder CN
+    /// was a tool of its own (`QoderCN`) until it became an edition of Qoder; rows in the database,
+    /// backups and other Macs' sync files still carry that name, so it reads as `.qoder`.
+    public static let mergedRawValues: [String: ToolKind] = ["QoderCN": .qoder]
+
+    public init?(rawValue: String) {
+        guard let tool = Self.allCases.first(where: { $0.rawValue == rawValue }) ?? Self.mergedRawValues[rawValue] else { return nil }
+        self = tool
+    }
 
     public var id: String { rawValue }
 
@@ -52,14 +66,19 @@ public enum TimeRange: String, Codable, CaseIterable, Identifiable, Sendable {
 ///
 /// The `rawValue`s are stable preference keys persisted to `UserDefaults` (NOT display strings —
 /// unlike the Chinese-keyed enums elsewhere), so they must not change once shipped; the localized
-/// label comes from `displayName(_:)`. Cases are declared longest-interval first so the settings
-/// picker lists them 1h → … → real-time in that order.
+/// label comes from `displayName(_:)`. Cases are declared longest-interval first, so the pickers list
+/// them longest first. The hour-long ones (3h and up) are for WebDAV sync only
+/// (`WebDAVSyncSettings.intervals`); auto-refresh offers `autoRefreshIntervals`.
 ///
 /// `.realtime` is just the most frequent option — a one-second poll. Because every refresh is
 /// incremental (each adapter resumes from a byte-offset / timestamp cursor and reads only newly
 /// appended log data), polling once a second is cheap, and overlapping ticks are skipped while a
 /// refresh is still in flight.
 public enum RefreshInterval: String, Codable, CaseIterable, Identifiable, Sendable {
+    case twentyFourHours = "24h"
+    case twelveHours = "12h"
+    case fiveHours = "5h"
+    case threeHours = "3h"
     case oneHour = "1h"
     case thirtyMinutes = "30m"
     case tenMinutes = "10m"
@@ -75,6 +94,10 @@ public enum RefreshInterval: String, Codable, CaseIterable, Identifiable, Sendab
     /// Seconds to wait between automatic refreshes.
     public var seconds: TimeInterval {
         switch self {
+        case .twentyFourHours: return 86_400
+        case .twelveHours: return 43_200
+        case .fiveHours: return 18_000
+        case .threeHours: return 10_800
         case .oneHour: return 3600
         case .thirtyMinutes: return 1800
         case .tenMinutes: return 600
@@ -86,6 +109,12 @@ public enum RefreshInterval: String, Codable, CaseIterable, Identifiable, Sendab
         case .realtime: return 1
         }
     }
+
+    /// The cadences auto-refresh offers, 1h → real-time. Reading local logs is cheap and incremental,
+    /// so the hour-long ones are left to sync.
+    public static let autoRefreshIntervals: [RefreshInterval] = [
+        .oneHour, .thirtyMinutes, .tenMinutes, .fiveMinutes, .oneMinute, .thirtySeconds, .tenSeconds, .fiveSeconds, .realtime
+    ]
 }
 
 public struct CustomDateRange: Codable, Equatable, Hashable, Sendable {

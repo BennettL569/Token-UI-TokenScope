@@ -43,8 +43,9 @@ struct TokenScopeCoreTestsRunner {
             ("qoderParserReadsMessageRow", { try qoderParserReadsMessageRow() }),
             ("qoderParserReadsFlatUsageWithCostObjectAndQuotedModel", { try qoderParserReadsFlatUsageWithCostObjectAndQuotedModel() }),
             ("qoderParserReadsNestedUsageAndBareModel", { try qoderParserReadsNestedUsageAndBareModel() }),
-            ("qoderCNParserTagsRecordsAsQoderCN", { try qoderCNParserTagsRecordsAsQoderCN() }),
-            ("qoderCNAdapterIsRegistered", { try qoderCNAdapterIsRegistered() }),
+            ("qoderChinaEditionKeepsItsKeys", { try qoderChinaEditionKeepsItsKeys() }),
+            ("qoderAdapterReadsBothEditions", { try await qoderAdapterReadsBothEditions() }),
+            ("qoderCNMergeRelabelsStoredDataOnce", { try qoderCNMergeRelabelsStoredDataOnce() }),
             ("qoderParserUsesFallbackModelAndRealTokenShape", { try qoderParserUsesFallbackModelAndRealTokenShape() }),
             ("qoderAdapterResolvesModelFromChatRecord", { try await qoderAdapterResolvesModelFromChatRecord() }),
             ("qoderModelCatalogExtractsAliases", { try qoderModelCatalogExtractsAliases() }),
@@ -100,7 +101,14 @@ struct TokenScopeCoreTestsRunner {
             ("importGivesFallbackPricedRecordsThisMacsPrice", { try await importGivesFallbackPricedRecordsThisMacsPrice() }),
             ("fallbackRepairUsesOnlyDefaultPrices", { try fallbackRepairUsesOnlyDefaultPrices() }),
             ("repricingLeavesMirroredRecordsAlone", { try await repricingLeavesMirroredRecordsAlone() }),
-            ("webDAVListingParsesNamesAndSizes", { try webDAVListingParsesNamesAndSizes() })
+            ("webDAVListingParsesNamesAndSizes", { try webDAVListingParsesNamesAndSizes() }),
+            ("kimiParserReadsUsageRecords", { try kimiParserReadsUsageRecords() }),
+            ("kimiAdapterReadsCLIAndDesktopAndCountsForksOnce", { try await kimiAdapterReadsCLIAndDesktopAndCountsForksOnce() }),
+            ("miniMaxParserReadsUsageRows", { try miniMaxParserReadsUsageRows() }),
+            ("miniMaxAdapterReadsRuntimeDatabaseIncrementally", { try await miniMaxAdapterReadsRuntimeDatabaseIncrementally() }),
+            ("newToolsArePricedForUpgradingUsers", { try newToolsArePricedForUpgradingUsers() }),
+            ("modelDisplayNamesAreUnified", { try modelDisplayNamesAreUnified() }),
+            ("usageTimesAreLocal24HourTimes", { try usageTimesAreLocal24HourTimes() })
         ]
         for check in checks {
             do {
@@ -342,7 +350,7 @@ struct TokenScopeCoreTestsRunner {
         // Only Claude Code (Anthropic) reports cache creation as a distinct billed category; every
         // other tool's cache-write is absent or left 0 by its provider, so the UI shows N/A there.
         try expect(ToolKind.claudeCode.reportsCacheCreation, "Claude Code must report cache creation")
-        for tool in [ToolKind.codeX, .hermes, .openClaw, .openCode, .qoder, .qoderCN, .zCode, .deepSeekHarness, .antigravity] {
+        for tool in [ToolKind.codeX, .hermes, .openClaw, .openCode, .qoder, .zCode, .deepSeekHarness, .antigravity, .miniMaxCode, .kimiCode] {
             try expect(tool.reportsCacheCreation == false, "\(tool.rawValue) must not be marked as reporting cache creation")
         }
     }
@@ -357,7 +365,7 @@ struct TokenScopeCoreTestsRunner {
         }
         try expect(record(.claudeCode, cacheCreation: 0).showsCacheCreation, "Claude Code shows its cache creation even when 0")
         try expect(record(.claudeCode, cacheCreation: 5).showsCacheCreation, "Claude Code shows a non-zero cache creation")
-        for tool in [ToolKind.codeX, .hermes, .openClaw, .openCode, .qoder, .qoderCN, .zCode, .deepSeekHarness, .antigravity] {
+        for tool in [ToolKind.codeX, .hermes, .openClaw, .openCode, .qoder, .zCode, .deepSeekHarness, .antigravity, .miniMaxCode, .kimiCode] {
             try expect(record(tool, cacheCreation: 0).showsCacheCreation == false, "\(tool.rawValue) with 0 cache creation must read N/A")
             try expect(record(tool, cacheCreation: 7).showsCacheCreation, "\(tool.rawValue) with real cache creation must still show the number")
         }
@@ -730,25 +738,90 @@ struct TokenScopeCoreTestsRunner {
         try expect(map["qmodel_latest.description"] == nil, "catalog must not capture .description keys")
     }
 
-    static func qoderCNParserTagsRecordsAsQoderCN() throws {
-        // The CN build reuses the same parser/schema; passing tool: .qoderCN must tag the record as
-        // .qoderCN (distinct dedupe namespace from international Qoder) and use the CN fallback hash.
+    static func qoderChinaEditionKeepsItsKeys() throws {
+        // Qoder CN is an edition of Qoder now. Its records are Qoder's, but keep the keys they had as
+        // the QoderCN tool, so the rows stored before the merge are the same records, not new ones.
         let tokenInfo = """
         {"input_tokens":120,"output_tokens":48,"cached_input_tokens":30}
         """
-        let record = LocalUsageParser.parseQoderMessageRow(tool: .qoderCN, id: "cn1", sessionId: "s1", tokenInfo: tokenInfo, modelInfo: nil, gmtCreate: 1_777_000_000_000, rawSource: "/tmp/qodercn.db:chat_message", pricing: [])
-        try expect(record?.source == .qoderCN, "qoderCN source mismatch")
-        try expect(record?.apiKeyHash == "local-qodercn", "qoderCN fallback hash mismatch")
-        try expect(record?.model == "qoder", "qoderCN model fallback mismatch")
-        try expect(record?.inputTokens == 90, "qoderCN input must subtract cached subset")
-        try expect(record?.cacheTokens == 30, "qoderCN cache mismatch")
-        try expect(record?.totalTokens == 168, "qoderCN total mismatch")
+        let record = LocalUsageParser.parseQoderMessageRow(edition: .china, id: "cn1", sessionId: "s1", tokenInfo: tokenInfo, modelInfo: nil, gmtCreate: 1_777_000_000_000, rawSource: "/tmp/QoderCN/local.db:chat_message", pricing: [])
+        try expect(record?.source == .qoder, "a Qoder CN record is a Qoder record")
+        try expect(record?.dedupeKey == "QoderCN::request::cn1", "a Qoder CN record keeps its key")
+        try expect(record?.apiKeyHash == "local-qodercn", "the edition is still told apart")
+        try expect(record?.model == "qoder" && record?.inputTokens == 90 && record?.cacheTokens == 30 && record?.totalTokens == 168, "tokens are read as before")
+        let international = LocalUsageParser.parseQoderMessageRow(id: "i1", sessionId: "s1", tokenInfo: tokenInfo, modelInfo: nil, gmtCreate: 1_777_000_000_000, rawSource: "/tmp/Qoder/local.db:chat_message", pricing: [])
+        try expect(international?.dedupeKey == "Qoder::request::i1" && international?.apiKeyHash == "local-qoder", "the international edition is keyed as before")
+        try expect(QoderEdition.of(path: QoderEdition.china.defaultPath) == .china && QoderEdition.of(path: QoderEdition.international.defaultPath) == .international, "a database's edition comes from its folder")
+        try expect(ToolKind(rawValue: "QoderCN") == .qoder && ToolKind(rawValue: "Qoder") == .qoder && ToolKind(rawValue: "Nope") == nil, "the old tool name reads as Qoder")
+        try expect(!ToolKind.allCases.map(\.rawValue).contains("QoderCN"), "Qoder CN is no tool of its own")
+        let decoded = try JSONDecoder().decode([ToolKind].self, from: Data(#"["QoderCN","KimiCode"]"#.utf8))
+        try expect(decoded == [.qoder, .kimiCode], "a stored QoderCN decodes as Qoder")
     }
 
-    static func qoderCNAdapterIsRegistered() throws {
-        let adapter = AdapterRegistry.defaultAdapters()[.qoderCN]
-        try expect(adapter != nil, "qoderCN adapter not registered")
-        try expect(adapter?.tool == .qoderCN, "qoderCN adapter tool mismatch")
+    static func qoderAdapterReadsBothEditions() async throws {
+        let dir = try makeTempDirectory("qoder-editions")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        func database(_ folder: String, id: String) throws -> String {
+            let folderURL = dir.appendingPathComponent(folder)
+            try FileManager.default.createDirectory(at: folderURL, withIntermediateDirectories: true)
+            let path = folderURL.appendingPathComponent("local.db").path
+            let db = try SQLiteTestDB(path: path)
+            try db.exec("""
+            CREATE TABLE chat_message (id TEXT PRIMARY KEY, session_id TEXT, request_id TEXT, role TEXT, token_info TEXT, model_info TEXT, gmt_create INTEGER);
+            INSERT INTO chat_message VALUES ('\(id)', 's1', 'r1', 'assistant', '{"prompt_tokens":100,"completion_tokens":10,"cached_tokens":40}', '{"model_key":"qmodel_latest"}', 1779493000000);
+            """)
+            return path
+        }
+        let international = try database("Qoder", id: "m-intl")
+        let china = try database("QoderCN", id: "m-cn")
+        let adapter = QoderSQLiteUsageAdapter(defaultPaths: [international, china], modelAliasOverride: ["qmodel_latest": "Qwen3.7-Max"])
+        let records = try await adapter.refresh(source: UsageSource(tool: .qoder, name: "Qoder", accountId: "a", apiKeyIdentity: "k"), pricing: [], cursorStore: nil, fullScan: true)
+        try expect(Set(records.map(\.dedupeKey)) == ["Qoder::request::m-intl", "QoderCN::request::m-cn"], "both editions are read, each keyed as before, got \(records.map(\.dedupeKey))")
+        try expect(records.allSatisfy { $0.source == .qoder && $0.model == "Qwen3.7-Max" && $0.inputTokens == 60 }, "both are Qoder records")
+        try expect(Set(records.map(\.apiKeyHash)) == ["local-qoder", "local-qodercn"], "the editions are told apart")
+        let registry = AdapterRegistry.defaultAdapters()
+        try expect(registry.count == ToolKind.allCases.count && registry[.qoder] is QoderSQLiteUsageAdapter, "one Qoder adapter covers both editions")
+    }
+
+    static func qoderCNMergeRelabelsStoredDataOnce() throws {
+        let dir = try makeTempDirectory("qoder-merge")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let dbURL = dir.appendingPathComponent("usage.sqlite")
+        let cnPath = "/Users/x/Library/Application Support/QoderCN/SharedClientCache/cache/db/local.db"
+        func qoderCNRecord(_ key: String) -> UsageBackup.Record {
+            UsageBackup.Record(dedupeKey: "QoderCN::request::\(key)", id: UUID().uuidString, source: "QoderCN", accountId: "s1", apiKeyHash: "local-qodercn", model: "GLM-5.1", timestamp: 1_779_000_000, inputTokens: 10, outputTokens: 5, cacheTokens: 0, cacheCreationTokens: 0, estimatedCost: 0.1, requestId: key, rawSource: "\(cnPath):chat_message")
+        }
+        do {
+            // A database the previous version wrote: Qoder CN was the tool "QoderCN".
+            let old = PersistentUsageRepository(dbURL: dbURL)
+            _ = try old.importBackupRecords([qoderCNRecord("own")])
+            try old.mirrorRecords([qoderCNRecord("mirrored")], device: "other-mac", adopting: [], deleting: [])
+            try old.restoreSettings(pricing: [
+                UsageBackup.Pricing(tool: "QoderCN", model: "qoder", inputPerMillion: 9, outputPerMillion: 9, cachePerMillion: 9),
+                UsageBackup.Pricing(tool: "QoderCN", model: "GLM-5.1", inputPerMillion: 1, outputPerMillion: 2, cachePerMillion: 0.1),
+                UsageBackup.Pricing(tool: "Qoder", model: "qoder", inputPerMillion: 1, outputPerMillion: 3, cachePerMillion: 0.1)
+            ], budgets: [])
+            let db = try SQLiteTestDB(path: dbURL.path)
+            try db.exec("INSERT INTO refresh_cursors (source, raw_source, position, model, updated_at) VALUES ('QoderCN', '\(cnPath)', 1779000000, NULL, 0);")
+            try db.exec("UPDATE usage_records SET source = 'QoderCN' WHERE dedupe_key = 'QoderCN::request::own';")
+        }
+        let migrated = PersistentUsageRepository(dbURL: dbURL)
+        let stored = try migrated.exportBackup()
+        try expect(stored.records.first { $0.dedupeKey == "QoderCN::request::own" }?.source == "Qoder", "this Mac's Qoder CN record is relabeled, keeping its key")
+        try expect(stored.records.first { $0.dedupeKey == "QoderCN::request::mirrored" }?.source == "QoderCN", "a record mirrored from another Mac is left to that Mac")
+        try expect(migrated.all().filter { $0.source == .qoder }.count == 2, "both read as Qoder")
+        let prices = migrated.loadPricing()
+        try expect(prices.filter { $0.tool == .qoder }.map(\.model) == ["GLM-5.1", "qoder"], "the pricing rows are merged, got \(prices.map(\.id))")
+        try expect(prices.first { $0.model == "qoder" }?.inputPerMillion == 1, "Qoder's own row wins over the old Qoder CN one")
+        try expect(stored.pricing.allSatisfy { $0.tool != "QoderCN" }, "no pricing row is left under the old name")
+        try expect(migrated.refreshCursor(source: .qoder, rawSource: cnPath) == 1_779_000_000, "the Qoder CN database keeps its cursor")
+        let snapshots = SafetyBackups.list(for: migrated)
+        try expect(snapshots.count == 1 && snapshots[0].lastPathComponent.contains("before-qoder-merge"), "the merge snapshots the database first")
+        _ = PersistentUsageRepository(dbURL: dbURL)
+        try expect(SafetyBackups.list(for: migrated).count == 1, "re-opening a migrated database changes nothing")
+        // A backup made before the merge imports as Qoder, keeping its keys.
+        let preview = BackupImportPreview(backup: UsageBackup(exportedAt: Date(), appVersion: nil, records: [qoderCNRecord("backup")], pricing: [], budgets: []), existingKeys: [])
+        try expect(preview.backup.records.first?.source == "Qoder" && preview.backup.records.first?.dedupeKey == "QoderCN::request::backup" && preview.unsupportedToolRecordCount == 0, "an old backup's Qoder CN records import as Qoder")
     }
 
     static func qoderParserReadsNestedUsageAndBareModel() throws {
@@ -907,20 +980,27 @@ struct TokenScopeCoreTestsRunner {
     }
 
     static func refreshIntervalProvidesOrderedCadences() throws {
-        // Nine auto-refresh cadences, declared 1h → real-time so the settings picker lists them in
-        // that order. rawValues are stable preference keys (persisted to UserDefaults) and must
-        // round-trip; real-time is the smallest (most frequent) positive cadence.
-        try expect(RefreshInterval.allCases.count == 9, "expected 9 refresh intervals")
-        try expect(RefreshInterval.allCases.first == .oneHour, "picker order should start at 1h")
-        try expect(RefreshInterval.allCases.last == .realtime, "picker order should end at real-time")
+        // Cadences are declared longest first, so the pickers list them in that order. rawValues are
+        // stable preference keys (persisted to UserDefaults) and must round-trip. Auto-refresh offers
+        // 1h → real-time; WebDAV sync offers 24h → 5m.
+        try expect(RefreshInterval.allCases.count == 13, "expected 13 intervals")
+        try expect(RefreshInterval.allCases.first == .twentyFourHours && RefreshInterval.allCases.last == .realtime, "declared 24h → real-time")
+        try expect(RefreshInterval.allCases.map(\.seconds) == RefreshInterval.allCases.map(\.seconds).sorted(by: >), "declared longest first")
+        try expect(RefreshInterval.autoRefreshIntervals.count == 9 && RefreshInterval.autoRefreshIntervals.first == .oneHour && RefreshInterval.autoRefreshIntervals.last == .realtime, "auto-refresh offers 1h → real-time")
+        try expect(WebDAVSyncSettings.intervals == [.twentyFourHours, .twelveHours, .fiveHours, .threeHours, .oneHour, .thirtyMinutes, .tenMinutes, .fiveMinutes], "sync offers 24h → 5m")
+        try expect(RefreshInterval.threeHours.seconds == 10_800 && RefreshInterval.fiveHours.seconds == 18_000 && RefreshInterval.twelveHours.seconds == 43_200 && RefreshInterval.twentyFourHours.seconds == 86_400, "hour cadences mismatch")
         try expect(RefreshInterval.oneHour.seconds == 3600, "1h cadence mismatch")
         try expect(RefreshInterval.oneMinute.seconds == 60, "1m cadence mismatch")
         try expect(RefreshInterval.fiveSeconds.seconds == 5, "5s cadence mismatch")
         try expect(RefreshInterval.realtime.seconds > 0, "real-time cadence must be positive")
-        try expect(RefreshInterval.allCases.map(\.seconds).min() == RefreshInterval.realtime.seconds, "real-time should be the smallest cadence")
-        try expect(RefreshInterval(rawValue: "30m") == .thirtyMinutes, "rawValue round-trip mismatch")
+        try expect(RefreshInterval(rawValue: "30m") == .thirtyMinutes && RefreshInterval(rawValue: "12h") == .twelveHours, "rawValue round-trip mismatch")
         try expect(RefreshInterval.realtime.displayName(.english) == "Real-time", "english real-time label mismatch")
         try expect(RefreshInterval.realtime.displayName(.chinese) == "实时刷新", "chinese real-time label mismatch")
+        try expect(RefreshInterval.twentyFourHours.displayName(.english) == "24 hours" && RefreshInterval.fiveHours.displayName(.chinese) == "5 小时", "hour labels mismatch")
+        var settings = WebDAVSyncSettings()
+        settings.interval = .twelveHours
+        let decoded = try JSONDecoder().decode(WebDAVSyncSettings.self, from: JSONEncoder().encode(settings))
+        try expect(decoded.interval == .twelveHours, "a saved sync interval reads back")
     }
 
     static func clearLocalDataNoOpsWhileRefreshing() async throws {
@@ -2193,6 +2273,163 @@ struct TokenScopeCoreTestsRunner {
         try expect(preview.backup.records.first?.dedupeKey == current.dedupeKey, "imported records should carry the current key")
     }
 
+
+    // MARK: - Kimi Code
+
+    static func kimiWireLine(agent: String = "main", model: String = "kimi-code/k3", input: Int, output: Int = 52, cacheRead: Int = 1600, cacheWrite: Int = 0, time: Int, scope: String = "turn") -> String {
+        #"{"type":"usage.record","agentId":"\#(agent)","model":"\#(model)","usage":{"inputOther":\#(input),"output":\#(output),"inputCacheRead":\#(cacheRead),"inputCacheCreation":\#(cacheWrite)},"usageScope":"\#(scope)","time":\#(time)}"#
+    }
+
+    static func kimiParserReadsUsageRecords() throws {
+        let path = "/Users/x/.kimi-code/sessions/wd_app_1a2b/session_ca42/agents/main/wire.jsonl"
+        guard let record = KimiCodeUsage.parseWireLine(kimiWireLine(input: 634, cacheWrite: 12, time: 1_796_769_776_550), filePath: path, pricing: UsageStore.defaultPricing()) else { throw TestFailure("a usage.record line must parse") }
+        try expect(record.source == .kimiCode && record.model == "k3" && record.accountId == "session_ca42" && record.apiKeyHash == "kimi-cli", "tool, model, session and home")
+        try expect(record.inputTokens == 634 && record.outputTokens == 52 && record.cacheTokens == 1612 && record.cacheCreationTokens == 12 && record.totalTokens == 2298, "uncached input, output and both cache counts")
+        try expect(record.timestamp.timeIntervalSince1970 == 1_796_769_776.55, "time is in milliseconds")
+        try expect(record.dedupeKey == "KimiCode::request::main|1796769776550|kimi-code/k3|634|52|1600|12", "keyed by content, not by session or path")
+        // k3: 3 / 15 / 0.3 per million.
+        try expect(abs(NSDecimalNumber(decimal: record.estimatedCost).doubleValue - (634 * 3 + 52 * 15 + 1612 * 0.3) / 1_000_000) < 1e-12, "priced as k3")
+        let desktop = "/Users/x/Library/Application Support/kimi-desktop/daimon-share/daimon/runtime/kimi-code/home/sessions/wd_a/session_b/agents/main/wire.jsonl"
+        try expect(KimiCodeUsage.parseWireLine(kimiWireLine(model: "k3-agent", input: 1, time: 1), filePath: desktop, pricing: [])?.apiKeyHash == "kimi-desktop", "the desktop app's records are told apart")
+        try expect(KimiCodeUsage.parseWireLine(kimiWireLine(input: 0, output: 0, cacheRead: 0, time: 5), filePath: path, pricing: []) == nil, "an all-zero record is skipped")
+        try expect(KimiCodeUsage.parseWireLine(#"{"type":"context.append_loop_event","agentId":"main","event":{"type":"step.end","usage":{"inputOther":5,"output":1}},"time":1}"#, filePath: path, pricing: []) == nil, "only usage.record lines count")
+        try expect(KimiCodeUsage.modelName("mock") == "mock" && KimiCodeUsage.modelName("") == "kimi", "an alias without a provider is kept")
+        let patterns = KimiCodeUsage.defaultGlobPatterns(environment: ["KIMI_CODE_HOME": "/tmp/kimi-home"])
+        try expect(patterns.first == "/tmp/kimi-home/sessions/**/wire.jsonl" && patterns.count == 4, "KIMI_CODE_HOME comes first, then the default homes")
+    }
+
+    static func kimiAdapterReadsCLIAndDesktopAndCountsForksOnce() async throws {
+        let dir = try makeTempDirectory("kimi")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        func write(_ relative: String, _ lines: [String]) throws {
+            let url = dir.appendingPathComponent(relative)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try (lines.joined(separator: "\n") + "\n").write(to: url, atomically: true, encoding: .utf8)
+        }
+        let metadata = #"{"type":"metadata","protocol_version":"1.5","created_at":1796769776430}"#
+        let first = kimiWireLine(input: 634, time: 1_796_769_776_550)
+        let second = kimiWireLine(input: 2_000, cacheRead: 0, time: 1_796_769_790_000, scope: "prediction")
+        try write("cli/sessions/wd_app/session_parent/agents/main/wire.jsonl", [metadata, first, second])
+        try write("cli/sessions/wd_app/session_parent/agents/sub-1/wire.jsonl", [kimiWireLine(agent: "sub-1", input: 50, time: 1_796_769_780_000)])
+        // `kimi fork` copies the parent's log, usage lines included, and marks where the copy ends.
+        try write("cli/sessions/wd_app/session_fork/agents/main/wire.jsonl", [metadata, first, second, #"{"type":"forked","agentId":"main","time":1796769850884}"#, kimiWireLine(input: 700, time: 1_796_769_900_000)])
+        try write("cli/sessions/wd_app/session_parent/logs/debug.jsonl", [kimiWireLine(input: 999, time: 1_796_769_999_000)])
+        try write("desktop/daimon/runtime/kimi-code/home/sessions/wd_b/session_d/agents/main/wire.jsonl", [kimiWireLine(model: "k3-agent", input: 10, time: 1_796_770_000_000)])
+        let adapter = LocalJSONLUsageAdapter(tool: .kimiCode, displayName: "Kimi Code", defaultGlobPatterns: [dir.path + "/cli/sessions/**/wire.jsonl", dir.path + "/desktop/daimon/runtime/kimi-code/home/sessions/**/wire.jsonl"], parser: KimiCodeUsage.parseWireLine)
+        let records = try await adapter.refresh(source: UsageSource(tool: .kimiCode, name: "Kimi", accountId: "a", apiKeyIdentity: "k"), pricing: [], cursorStore: nil, fullScan: true)
+        try expect(records.count == 7 && Set(records.map(\.dedupeKey)).count == 5, "five requests: a fork's copies are its parent's records again (got \(records.count) / \(Set(records.map(\.dedupeKey)).count))")
+        try expect(!records.contains { $0.inputTokens == 999 }, "only the agents' wire.jsonl logs are read")
+        try expect(records.filter { $0.apiKeyHash == "kimi-desktop" }.count == 1 && records.contains { $0.model == "k3-agent" }, "the desktop app's sessions are read too")
+        try expect(records.contains { $0.accountId == "session_parent" && $0.inputTokens == 50 }, "subagents' logs are read")
+        try expect(AdapterRegistry().adapter(for: .kimiCode) is LocalJSONLUsageAdapter, "the adapter is registered")
+    }
+
+    // MARK: - MiniMax Code
+
+    static func miniMaxParserReadsUsageRows() throws {
+        func row(model: String? = "MiniMax-M4", cost: Double? = nil) -> MiniMaxCodeUsageAdapter.Row {
+            MiniMaxCodeUsageAdapter.Row(sessionId: "sess-1", agentName: "bunny", turnId: "turn-1", model: model, timestampMilliseconds: 1_796_800_000_123, input: 1_000, output: 200, reasoning: 50, cacheRead: 3_000, cacheWrite: 400, costUSD: cost)
+        }
+        guard let record = MiniMaxCodeUsageAdapter.parse(row(), rawSource: "/x/runtime-state.sqlite:local_runtime_token_usage", pricing: UsageStore.defaultPricing()) else { throw TestFailure("a usage row must parse") }
+        try expect(record.source == .miniMaxCode && record.model == "MiniMax-M4" && record.accountId == "sess-1" && record.apiKeyHash == "bunny", "tool, model, session and agent")
+        try expect(record.inputTokens == 1_000 && record.outputTokens == 250 && record.cacheTokens == 3_400 && record.cacheCreationTokens == 400 && record.totalTokens == 4_650, "reasoning counts as output; cache reads and writes are cache")
+        try expect(record.timestamp.timeIntervalSince1970 == 1_796_800_000.123, "ts is in milliseconds")
+        try expect(record.dedupeKey == "MiniMaxCode::request::sess-1|turn-1|1796800000123|1000|200|50|3000|400", "keyed by the row's content, not its row id")
+        // A Token Plan row carries no cost: estimated at MiniMax-M4's 0.8 / 3.1 / 0.05.
+        try expect(abs(NSDecimalNumber(decimal: record.estimatedCost).doubleValue - (1_000 * 0.8 + 250 * 3.1 + 3_400 * 0.05) / 1_000_000) < 1e-12, "a row without a cost is estimated")
+        try expect(MiniMaxCodeUsageAdapter.parse(row(cost: 0.0123), rawSource: "r", pricing: [])?.estimatedCost == Decimal(0.0123), "the runtime's own cost is kept when it has one")
+        try expect(MiniMaxCodeUsageAdapter.parse(row(model: "minimax/MiniMax-M3"), rawSource: "r", pricing: [])?.model == "MiniMax-M3", "a provider prefix is dropped")
+        try expect(MiniMaxCodeUsageAdapter.parse(row(model: nil), rawSource: "r", pricing: [])?.model == "minimax", "no model at all")
+        let empty = MiniMaxCodeUsageAdapter.Row(sessionId: "s", agentName: nil, turnId: nil, model: nil, timestampMilliseconds: 1, input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0, costUSD: nil)
+        try expect(MiniMaxCodeUsageAdapter.parse(empty, rawSource: "r", pricing: []) == nil, "an all-zero row is skipped")
+    }
+
+    static func miniMaxAdapterReadsRuntimeDatabaseIncrementally() async throws {
+        let dir = try makeTempDirectory("minimax")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let dataDir = dir.appendingPathComponent(".minimax")
+        let sqliteDir = dataDir.appendingPathComponent("v2/sqlite")
+        try FileManager.default.createDirectory(at: sqliteDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: dir.appendingPathComponent(".minimax-code"), withIntermediateDirectories: true)
+        let link = dir.appendingPathComponent(".mavis").path
+        try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: dataDir.path)
+        let path = sqliteDir.appendingPathComponent("runtime-state.sqlite").path
+        let base: Int64 = 1_796_800_000_000
+        func insert(_ ts: Int64, input: Int) throws {
+            let db = try SQLiteTestDB(path: path)
+            try db.exec("""
+            CREATE TABLE IF NOT EXISTS local_runtime_token_usage (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, agent_name TEXT NOT NULL, framework_type TEXT NOT NULL, turn_id TEXT, model TEXT, ts INTEGER NOT NULL, input_tokens INTEGER NOT NULL, output_tokens INTEGER NOT NULL, reasoning_tokens INTEGER NOT NULL, cache_read_tokens INTEGER NOT NULL, cache_write_tokens INTEGER NOT NULL, cost_usd REAL, raw TEXT);
+            INSERT INTO local_runtime_token_usage (session_id, agent_name, framework_type, turn_id, model, ts, input_tokens, output_tokens, reasoning_tokens, cache_read_tokens, cache_write_tokens, cost_usd, raw)
+            VALUES ('s1', 'bunny', 'pi-agent', 't-\(ts)', 'MiniMax-M3', \(ts), \(input), 10, 0, 100, 0, 0, '{}');
+            """)
+        }
+        try insert(base, input: 1)
+        try insert(base + 48 * 3_600_000, input: 2)
+        let roots = MiniMaxCodeUsageAdapter.defaultRoots(environment: [:], home: dir.path)
+        try expect(roots.map { ($0 as NSString).lastPathComponent } == [".minimax", ".minimax-code"], "the data directories are found, got \(roots)")
+        try expect(MiniMaxCodeUsageAdapter.defaultRoots(environment: ["MINIMAX_DATA_DIR": "/tmp/mm"], home: dir.path).first == "/tmp/mm", "MINIMAX_DATA_DIR comes first")
+        try expect(MiniMaxCodeUsageAdapter.discoverDatabases(roots: roots + [link]) == [path], "one database, however it is reached")
+        let repo = PersistentUsageRepository(dbURL: dir.appendingPathComponent("usage.sqlite"))
+        let adapter = MiniMaxCodeUsageAdapter(defaultRoots: [dataDir.path, link])
+        let source = UsageSource(tool: .miniMaxCode, name: "MiniMax", accountId: "a", apiKeyIdentity: "k")
+        let first = try await adapter.refresh(source: source, pricing: [], cursorStore: repo, fullScan: false)
+        try expect(first.map(\.inputTokens) == [1, 2], "the first pass reads every row once, got \(first.map(\.inputTokens))")
+        try insert(base + 49 * 3_600_000, input: 3)
+        let second = try await adapter.refresh(source: source, pricing: [], cursorStore: repo, fullScan: false)
+        try expect(second.map(\.inputTokens) == [2, 3], "a later pass reads what is new, plus a day back, got \(second.map(\.inputTokens))")
+        try expect(second.first?.dedupeKey == first.last?.dedupeKey, "a row read again keeps its key")
+        let none = try await MiniMaxCodeUsageAdapter(defaultRoots: [dir.appendingPathComponent("nothing").path]).refresh(source: source, pricing: [], cursorStore: nil, fullScan: true)
+        try expect(none.isEmpty, "no database, no records")
+    }
+
+    static func newToolsArePricedForUpgradingUsers() throws {
+        let olderTools = Set(ToolKind.allCases.filter { $0 != .miniMaxCode && $0 != .kimiCode }.map(\.rawValue)).union(["QoderCN"])
+        let seeded = UsageStore.defaultPricingForNewlySeenTools(knownTools: olderTools)
+        try expect(Set(seeded.map(\.tool)) == [.miniMaxCode, .kimiCode], "an upgrade seeds the two new tools' rows")
+        try expect(seeded.contains { $0.model == "MiniMax-M4" } && seeded.contains { $0.model == "k3" } && seeded.contains { $0.model == "k3-agent" }, "their models are priced")
+        try expect(!UsageStore.defaultPricing().contains { $0.id.hasPrefix("QoderCN::") }, "the merged tool has no default rows")
+        let kimi = UsageRecord(source: .kimiCode, accountId: "a", apiKeyHash: "k", model: "kimi-for-coding", timestamp: Date(), inputTokens: 1_000_000, outputTokens: 1_000_000, cacheTokens: 0, rawSource: "r")
+        try expect(abs(NSDecimalNumber(decimal: PricingEngine.estimate(record: kimi, pricing: UsageStore.defaultPricing())).doubleValue - 4.95) < 1e-9, "kimi-for-coding is priced as kimi-k2.7-code")
+        try expect(AdapterRegistry().adapter(for: .miniMaxCode) is MiniMaxCodeUsageAdapter, "the MiniMax adapter is registered")
+    }
+
+    // MARK: - Model names
+
+    static func modelDisplayNamesAreUnified() throws {
+        let display = ModelName.display
+        try expect(display("moonshotai/kimi-k2.6") == "kimi-k2.6", "a provider prefix is dropped")
+        try expect(display("anthropic/claude-opus-4.7") == "claude-opus-4-7" && display("claude-opus-4-7") == "claude-opus-4-7", "Claude reads as its Anthropic id")
+        try expect(display("claude-haiku-4-5-20251001") == "claude-haiku-4-5", "a Claude snapshot date is dropped")
+        try expect(display("Kimi-K2.7-Code") == "kimi-k2.7-code" && display("DeepSeek-V4-Pro") == "deepseek-v4-pro", "product names read like API ids")
+        try expect(display("gpt-5.5") == "gpt-5.5" && display("deepseek-v4.1-flash-1017") == "deepseek-v4.1-flash-1017" && display("") == "", "other names are kept")
+        let now = Date()
+        func record(_ tool: ToolKind, _ model: String) -> UsageRecord {
+            UsageRecord(source: tool, accountId: "a", apiKeyHash: "k", model: model, timestamp: now, inputTokens: 10, outputTokens: 0, cacheTokens: 0, rawSource: "r-\(tool.rawValue)-\(model)")
+        }
+        let groups = AggregationEngine.groupByModel(records: [record(.hermes, "moonshotai/kimi-k2.6"), record(.kimiCode, "kimi-k2.6"), record(.openCode, "gpt-5.5")], range: .all, now: now)
+        try expect(groups["kimi-k2.6"]?.totalTokens == 20 && groups.count == 2, "one model is one group, whatever a tool calls it")
+        let summary = UsageStore.makeWidgetSummary(records: [record(.hermes, "moonshotai/kimi-k2.6")], budgets: [], budgetProgressMode: .tokens, now: now)
+        try expect(summary.modelTotals == ["kimi-k2.6": 10], "the widget shows display names")
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("tokenscope-model-search-\(UUID().uuidString).sqlite")
+        defer {
+            try? FileManager.default.removeItem(at: url)
+            try? FileManager.default.removeItem(atPath: url.path + "-wal")
+            try? FileManager.default.removeItem(atPath: url.path + "-shm")
+        }
+        let repository = PersistentUsageRepository(dbURL: url)
+        repository.upsert([record(.hermes, "anthropic/claude-opus-4.7"), record(.claudeCode, "claude-opus-4-7"), record(.codeX, "gpt-5.5")])
+        let store = UsageStore(repository: repository, widgetSummaryURL: nil)
+        store.searchText = "claude-opus-4-7"
+        try expect(store.filteredRecords(now: now).count == 2, "searching a display name finds every spelling")
+    }
+
+    static func usageTimesAreLocal24HourTimes() throws {
+        let date = Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 9, hour: 14, minute: 3, second: 27))!
+        try expect(TimeFormatting.full(date) == "2026-12-09 14:03:27", "full time, got \(TimeFormatting.full(date))")
+        try expect(TimeFormatting.short(date) == "12-09 14:03", "short time, got \(TimeFormatting.short(date))")
+        let morning = Calendar.current.date(from: DateComponents(year: 2026, month: 1, day: 2, hour: 7, minute: 5, second: 9))!
+        try expect(TimeFormatting.full(morning) == "2026-01-02 07:05:09", "zero-padded, got \(TimeFormatting.full(morning))")
+    }
 }
 
 final class SQLiteTestDB {

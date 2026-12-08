@@ -240,7 +240,7 @@ struct SettingsView: View {
             HStack(spacing: 10) {
                 Text(lang.select("Interval", "刷新间隔"))
                 Picker(lang.select("Interval", "刷新间隔"), selection: $store.autoRefreshInterval) {
-                    ForEach(RefreshInterval.allCases) { interval in
+                    ForEach(RefreshInterval.autoRefreshIntervals) { interval in
                         Text(interval.displayName(lang)).tag(interval)
                     }
                 }

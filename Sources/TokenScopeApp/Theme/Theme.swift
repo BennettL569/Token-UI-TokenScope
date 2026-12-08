@@ -12,7 +12,7 @@ extension Color {
     static let scopeTextMuted = Color(red: 0.25, green: 0.32, blue: 0.43).opacity(0.82)
 
     // Per-tool accent colors used by the tool-distribution chart. The three originals
-    // (cyan / blue / purple) are reused; the rest fill out the hue wheel so all ten tools
+    // (cyan / blue / purple) are reused; the rest fill out the hue wheel so all eleven tools
     // are visually distinct on both the light and dark themes.
     static let toolOrange = Color(red: 0.96, green: 0.49, blue: 0.12)
     static let toolGreen = Color(red: 0.16, green: 0.69, blue: 0.40)
@@ -23,6 +23,8 @@ extension Color {
     static let toolSlate = Color(red: 0.42, green: 0.50, blue: 0.62)
     /// Between gold and green on the wheel, and lighter than both.
     static let toolLime = Color(red: 0.55, green: 0.76, blue: 0.10)
+    /// A deep indigo, darker than the blue and bluer than the purple.
+    static let toolIndigo = Color(red: 0.29, green: 0.25, blue: 0.70)
 }
 
 extension ToolKind {
@@ -36,10 +38,11 @@ extension ToolKind {
         case .openClaw: return .toolOrange
         case .openCode: return .toolGreen
         case .qoder: return .toolMagenta
-        case .qoderCN: return .toolRed
         case .zCode: return .toolGold
         case .deepSeekHarness: return .toolSlate
         case .antigravity: return .toolLime
+        case .miniMaxCode: return .toolRed
+        case .kimiCode: return .toolIndigo
         }
     }
 }

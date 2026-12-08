@@ -64,6 +64,10 @@ public extension BudgetProgressMode {
 public extension RefreshInterval {
     func displayName(_ language: AppLanguage) -> String {
         switch self {
+        case .twentyFourHours: return language.select("24 hours", "24 小时")
+        case .twelveHours: return language.select("12 hours", "12 小时")
+        case .fiveHours: return language.select("5 hours", "5 小时")
+        case .threeHours: return language.select("3 hours", "3 小时")
         case .oneHour: return language.select("1 hour", "1 小时")
         case .thirtyMinutes: return language.select("30 minutes", "30 分钟")
         case .tenMinutes: return language.select("10 minutes", "10 分钟")

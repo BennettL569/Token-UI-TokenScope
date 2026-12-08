@@ -12,7 +12,7 @@ public struct WebDAVSyncSettings: Codable, Equatable, Sendable {
 
     /// The intervals offered for automatic sync; anything shorter would only burn through a cloud
     /// drive's traffic and request limits.
-    public static let intervals: [RefreshInterval] = [.oneHour, .thirtyMinutes, .tenMinutes, .fiveMinutes]
+    public static let intervals: [RefreshInterval] = [.twentyFourHours, .twelveHours, .fiveHours, .threeHours, .oneHour, .thirtyMinutes, .tenMinutes, .fiveMinutes]
 
     public init() {}
 

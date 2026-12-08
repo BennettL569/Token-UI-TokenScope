@@ -10,6 +10,7 @@ public final class PersistentUsageRepository: UsageCursorStore, @unchecked Senda
         self.dbURL = dbURL
         open()
         migrateCodexDedupeKeys()
+        migrateMergedTools()
         migrateLegacyJSONIfNeeded()
     }
 
@@ -228,8 +229,12 @@ public final class PersistentUsageRepository: UsageCursorStore, @unchecked Senda
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { return [] }
         defer { sqlite3_finalize(statement) }
         var rows: [ModelPricing] = []
+        var seen = Set<String>()
         while sqlite3_step(statement) == SQLITE_ROW {
             guard let toolRaw = columnText(statement, 0), let tool = ToolKind(rawValue: toolRaw), let model = columnText(statement, 1) else { continue }
+            // A merged tool's row (`ToolKind.mergedRawValues`) left by an unfinished migration reads as
+            // the tool it merged into; the tool's own row, listed first, wins.
+            guard seen.insert("\(tool.rawValue)\u{1}\(model)").inserted else { continue }
             rows.append(ModelPricing(
                 tool: tool,
                 model: model,
@@ -796,6 +801,53 @@ public final class PersistentUsageRepository: UsageCursorStore, @unchecked Senda
                 guard sqlite3_step(update) == SQLITE_DONE else { throw RepositoryError.sqlite(lastErrorMessage) }
                 sqlite3_reset(update)
             }
+        }
+    }
+
+    /// Relabels what a merged tool (`ToolKind.mergedRawValues`: Qoder CN, now an edition of Qoder)
+    /// left under its old name: this Mac's records, the refresh cursors and the pricing rows, once
+    /// there are any, after a `SafetyBackups` snapshot (no snapshot, no change; the next open
+    /// retries). Keys stay as they are — the merged tool's adapter still produces them
+    /// (`QoderEdition.keyNamespace`) — so nothing is duplicated. A pricing row the merged-into tool
+    /// already has for the same model keeps that row. Records mirrored from another Mac are its own
+    /// to relabel; they read as the merged tool meanwhile.
+    private func migrateMergedTools() {
+        guard db != nil else { return }
+        for (oldName, tool) in ToolKind.mergedRawValues.sorted(by: { $0.key < $1.key }) {
+            let newName = tool.rawValue
+            lock.lock()
+            let counts = try? queryLocked("""
+                SELECT (SELECT count(*) FROM usage_records WHERE source = ?1 AND sync_device IS NULL),
+                       (SELECT count(*) FROM model_pricing WHERE tool = ?1),
+                       (SELECT count(*) FROM refresh_cursors WHERE source = ?1)
+                """, bindings: { bind($0, 1, oldName) }) { (Int(sqlite3_column_int64($0, 0)), Int(sqlite3_column_int64($0, 1)), Int(sqlite3_column_int64($0, 2))) }.first
+            lock.unlock()
+            guard let counts, counts.0 + counts.1 + counts.2 > 0 else { continue }
+            if counts.0 + counts.1 > 0, (try? SafetyBackups.create(of: self, reason: "before-\(newName.lowercased())-merge")) == nil { continue }
+            lock.lock()
+            try? inTransactionLocked {
+                try executeLocked("UPDATE usage_records SET source = ?2 WHERE source = ?1 AND sync_device IS NULL") {
+                    bind($0, 1, oldName)
+                    bind($0, 2, newName)
+                }
+                try executeLocked("DELETE FROM refresh_cursors WHERE source = ?1 AND raw_source IN (SELECT raw_source FROM refresh_cursors WHERE source = ?2)") {
+                    bind($0, 1, oldName)
+                    bind($0, 2, newName)
+                }
+                try executeLocked("UPDATE refresh_cursors SET source = ?2 WHERE source = ?1") {
+                    bind($0, 1, oldName)
+                    bind($0, 2, newName)
+                }
+                try executeLocked("DELETE FROM model_pricing WHERE tool = ?1 AND lower(model) IN (SELECT lower(model) FROM model_pricing WHERE tool = ?2)") {
+                    bind($0, 1, oldName)
+                    bind($0, 2, newName)
+                }
+                try executeLocked("UPDATE model_pricing SET tool = ?2 WHERE tool = ?1") {
+                    bind($0, 1, oldName)
+                    bind($0, 2, newName)
+                }
+            }
+            lock.unlock()
         }
     }
 

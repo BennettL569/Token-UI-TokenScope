@@ -134,10 +134,12 @@ public struct PlaceholderUsageAdapter: UsageAdapter {
         case .hermes: return ["gpt-5.5", "claude-sonnet-4"]
         case .openClaw: return ["openclaw-agent", "qwen3-coder"]
         case .openCode: return ["opencode", "claude-sonnet-4"]
-        case .qoder, .qoderCN: return ["qoder", "claude-sonnet-4"]
+        case .qoder: return ["qoder", "claude-sonnet-4"]
         case .zCode: return ["GLM-5.2", "GLM-5"]
         case .deepSeekHarness: return ["deepseek-flash", "deepseek-v4-pro"]
         case .antigravity: return ["gemini-4-carbon", "gemini-3.8-flash"]
+        case .miniMaxCode: return ["MiniMax-M4", "MiniMax-M3.1-Flash"]
+        case .kimiCode: return ["k3", "kimi-for-coding"]
         }
     }
 }
@@ -192,12 +194,8 @@ public struct AdapterRegistry: Sendable {
                 parser: LocalUsageParser.parseOpenClawLine
             ),
             .openCode: OpenCodeSQLiteUsageAdapter(),
+            // Qoder and Qoder CN, one tool (`QoderEdition`).
             .qoder: QoderSQLiteUsageAdapter(),
-            .qoderCN: QoderSQLiteUsageAdapter(
-                tool: .qoderCN,
-                displayName: "Qoder CN SQLite",
-                defaultPaths: ["~/Library/Application Support/QoderCN/SharedClientCache/cache/db/local.db"]
-            ),
             .zCode: LocalJSONLUsageAdapter(
                 tool: .zCode,
                 displayName: "ZCode Local Rollout",
@@ -205,7 +203,15 @@ public struct AdapterRegistry: Sendable {
                 parser: LocalUsageParser.parseZCodeLine
             ),
             .deepSeekHarness: DeepSeekHarnessUsageAdapter(),
-            .antigravity: AntigravityUsageAdapter()
+            .antigravity: AntigravityUsageAdapter(),
+            .miniMaxCode: MiniMaxCodeUsageAdapter(),
+            // The CLI's and the desktop app's homes, one tool (`KimiCodeUsage`).
+            .kimiCode: LocalJSONLUsageAdapter(
+                tool: .kimiCode,
+                displayName: "Kimi Code Sessions",
+                defaultGlobPatterns: KimiCodeUsage.defaultGlobPatterns(),
+                parser: KimiCodeUsage.parseWireLine
+            )
         ]
     }
 

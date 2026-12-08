@@ -1,10 +1,57 @@
 import Foundation
 import SQLite3
 
-/// Reads Qoder (Alibaba's AI IDE) token usage from its local SQLite cache, by default
-/// `~/Library/Application Support/Qoder/SharedClientCache/cache/db/local.db`. Each row of the
-/// `chat_message` table is one message; usage is a JSON blob in `token_info` and the model in
-/// `model_info` (also JSON, or a bare model string). Opened read-only.
+/// Qoder ships as two apps that write the same database: Qoder and Qoder CN, the China build. They
+/// are one tool, `.qoder`; the edition decides where the database is, which app bundle names the
+/// models, and the namespace of the records' keys.
+public enum QoderEdition: String, CaseIterable, Sendable {
+    case international
+    case china
+
+    public var defaultPath: String {
+        switch self {
+        case .international: return "~/Library/Application Support/Qoder/SharedClientCache/cache/db/local.db"
+        case .china: return "~/Library/Application Support/QoderCN/SharedClientCache/cache/db/local.db"
+        }
+    }
+
+    /// The app bundle whose strings map model aliases to names. The two editions map some aliases
+    /// differently (gm51model is GLM-5.2 in Qoder, GLM-5.1 in Qoder CN).
+    public var appBundleNames: [String] {
+        switch self {
+        case .international: return ["Qoder.app"]
+        case .china: return ["Qoder CN.app"]
+        }
+    }
+
+    /// Qoder CN was a tool of its own (`QoderCN`) before the editions were merged. Its records keep that key namespace,
+    /// so the rows stored then — here, in backups and on other Macs — stay the same records.
+    public var keyNamespace: String {
+        switch self {
+        case .international: return ToolKind.qoder.rawValue
+        case .china: return "QoderCN"
+        }
+    }
+
+    /// `apiKeyHash` of a record whose model info names no provider, which tells the editions apart.
+    public var localIdentity: String {
+        switch self {
+        case .international: return "local-qoder"
+        case .china: return "local-qodercn"
+        }
+    }
+
+    /// The edition a database belongs to: Qoder CN keeps its data in a `QoderCN` folder.
+    public static func of(path: String) -> QoderEdition {
+        path.contains("QoderCN") ? .china : .international
+    }
+}
+
+/// Reads Qoder (Alibaba's AI IDE) token usage from each edition's local SQLite cache, by default
+/// `~/Library/Application Support/Qoder/SharedClientCache/cache/db/local.db` and the same path under
+/// `QoderCN` (see `QoderEdition`). Each row of the `chat_message` table is one message; usage is a
+/// JSON blob in `token_info` and the model in `model_info` (also JSON, or a bare model string).
+/// Opened read-only.
 ///
 /// NOTE: this database lives under a *cache* directory and the exact `token_info` schema has not yet
 /// been confirmed against real data (the table is empty until Qoder is actually used), so the parser
@@ -12,38 +59,22 @@ import SQLite3
 /// usage shapes and the usual snake/camel-case field names. Re-verify the field mapping once real
 /// rows exist.
 public struct QoderSQLiteUsageAdapter: UsageAdapter {
-    public let id: String
-    public let tool: ToolKind
-    public let displayName: String
+    public let id = "qoder-sqlite"
+    public let tool: ToolKind = .qoder
+    public let displayName = "Qoder SQLite"
     public let capabilities: AdapterCapabilities = [.supportsLocalLogs, .supportsCostEstimation]
     private let defaultPaths: [String]
     private let incrementalLookbackSeconds: Double = 24 * 60 * 60
-    /// Injection point for tests: when set, used verbatim instead of probing the app bundle.
+    /// Injection point for tests: when set, used verbatim instead of probing the app bundles.
     private let modelAliasOverride: [String: String]?
 
-    /// Defaults to the international Qoder install. The CN build (`Qoder CN.app`) writes the same
-    /// `chat_message` schema under `~/Library/Application Support/QoderCN/...`, so it is registered
-    /// as a separate tool by passing `tool: .qoderCN` and the CN `defaultPaths`.
+    /// Reads both editions' databases by default.
     public init(
-        tool: ToolKind = .qoder,
-        displayName: String = "Qoder SQLite",
-        defaultPaths: [String] = ["~/Library/Application Support/Qoder/SharedClientCache/cache/db/local.db"],
+        defaultPaths: [String] = QoderEdition.allCases.map(\.defaultPath),
         modelAliasOverride: [String: String]? = nil
     ) {
-        self.tool = tool
-        self.id = tool.rawValue.lowercased() + "-sqlite"
-        self.displayName = displayName
         self.defaultPaths = defaultPaths
         self.modelAliasOverride = modelAliasOverride
-    }
-
-    /// App-bundle directory names to probe for the alias → friendly-name catalog (Qoder vs Qoder CN
-    /// ship different mappings for the same alias, e.g. gm51model → GLM-5.2 vs GLM-5.1).
-    private var appBundleNames: [String] {
-        switch tool {
-        case .qoderCN: return ["Qoder CN.app"]
-        default: return ["Qoder.app"]
-        }
     }
 
     public func refresh(source: UsageSource, pricing: [ModelPricing], cursorStore: UsageCursorStore? = nil, fullScan: Bool = false) async throws -> [UsageRecord] {
@@ -73,8 +104,9 @@ public struct QoderSQLiteUsageAdapter: UsageAdapter {
         // lookup maps up front, tolerating either table being absent in some Qoder versions.
         let recordModels = modelMap(db: db, sql: "SELECT request_id, extra FROM chat_record", extract: Self.modelFromRecordExtra)
         let sessionModels = modelMap(db: db, sql: "SELECT session_id, preferred_model_info FROM chat_session", extract: Self.modelFromSessionInfo)
-        // Map Qoder's short model aliases to human-readable names from the app bundle (cached).
-        let modelAliases = modelAliasOverride ?? QoderModelCatalog.aliasMap(appBundleNames: appBundleNames)
+        // Map Qoder's short model aliases to human-readable names from the edition's app bundle (cached).
+        let edition = QoderEdition.of(path: path)
+        let modelAliases = modelAliasOverride ?? QoderModelCatalog.aliasMap(appBundleNames: edition.appBundleNames)
 
         var sql = """
         SELECT id, session_id, request_id, token_info, model_info, gmt_create
@@ -104,7 +136,7 @@ public struct QoderSQLiteUsageAdapter: UsageAdapter {
             let modelInfo = columnText(statement, 4)
             let gmtCreate = sqlite3_column_double(statement, 5)
             let fallbackModel = (requestId.flatMap { recordModels[$0] }) ?? sessionModels[sessionId]
-            if let record = LocalUsageParser.parseQoderMessageRow(tool: tool, id: id, sessionId: sessionId, tokenInfo: tokenInfo, modelInfo: modelInfo, gmtCreate: gmtCreate, fallbackModel: fallbackModel, modelAliases: modelAliases, rawSource: "\(path):chat_message", pricing: pricing) {
+            if let record = LocalUsageParser.parseQoderMessageRow(edition: edition, id: id, sessionId: sessionId, tokenInfo: tokenInfo, modelInfo: modelInfo, gmtCreate: gmtCreate, fallbackModel: fallbackModel, modelAliases: modelAliases, rawSource: "\(path):chat_message", pricing: pricing) {
                 records.append(record)
             }
         }

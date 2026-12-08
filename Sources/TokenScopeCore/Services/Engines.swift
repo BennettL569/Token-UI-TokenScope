@@ -98,8 +98,10 @@ public enum AggregationEngine {
         groupByModel(records: records, range: range, customRange: nil, now: now, calendar: calendar)
     }
 
+    /// Keyed by the model's display name (`ModelName.display`), so one model spelled differently by
+    /// different tools is one group.
     public static func groupByModel(records: [UsageRecord], range: TimeRange, customRange: CustomDateRange?, now: Date = Date(), calendar: Calendar = .current) -> [String: AggregatedUsage] {
-        Dictionary(grouping: filteredRecords(records: records, range: range, customRange: customRange, now: now, calendar: calendar), by: \.model)
+        Dictionary(grouping: filteredRecords(records: records, range: range, customRange: customRange, now: now, calendar: calendar)) { ModelName.display($0.model) }
             .mapValues { aggregate(records: $0, range: .all, now: now, calendar: calendar) }
     }
 

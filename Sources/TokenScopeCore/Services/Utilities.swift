@@ -40,23 +40,27 @@ public enum DecimalFormatting {
 
 /// How a record's time is shown: local time, 24-hour, the same in both languages.
 public enum TimeFormatting {
-    // DateFormatter formats thread-safely; allocating one per table row would not be cheap.
-    nonisolated(unsafe) private static let fullFormatter = formatter("yyyy-MM-dd HH:mm:ss")
-    nonisolated(unsafe) private static let shortFormatter = formatter("MM-dd HH:mm")
-
     /// `2026-12-09 14:03:27`
-    public static func full(_ date: Date) -> String { fullFormatter.string(from: date) }
+    public static func full(_ date: Date) -> String { fullFormatter.formatter.string(from: date) }
     /// `12-09 14:03`
-    public static func short(_ date: Date) -> String { shortFormatter.string(from: date) }
+    public static func short(_ date: Date) -> String { shortFormatter.formatter.string(from: date) }
 
-    private static func formatter(_ format: String) -> DateFormatter {
+    // DateFormatter formats thread-safely, and allocating one per table row would not be cheap. Only
+    // the macOS 26+ SDKs mark it Sendable, so it is held in a box that vouches for it: that compiles
+    // without a warning on every SDK (`nonisolated(unsafe)` warns where the type is Sendable).
+    private final class SharedFormatter: @unchecked Sendable {
         let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.timeZone = .autoupdatingCurrent
-        formatter.dateFormat = format
-        return formatter
+
+        init(_ format: String) {
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.calendar = Calendar(identifier: .gregorian)
+            formatter.timeZone = .autoupdatingCurrent
+            formatter.dateFormat = format
+        }
     }
+
+    private static let fullFormatter = SharedFormatter("yyyy-MM-dd HH:mm:ss")
+    private static let shortFormatter = SharedFormatter("MM-dd HH:mm")
 }
 
 /// How a model is named on screen. Tools spell one model differently: gateways put the provider in

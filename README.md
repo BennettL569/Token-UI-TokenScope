@@ -48,7 +48,7 @@ It **only reads local files and local SQLite databases**, normalizes and aggrega
 ## Features
 
 - **Bilingual UI (English / 中文)** — English by default; switch language live in Settings and the choice is persisted.
-- **Unified multi-tool tracking** — aggregates usage from Claude Code, Codex, Hermes, OpenClaw, OpenCode, DeepSeek Harness, Antigravity and more in one place.
+- **Unified multi-tool tracking** — aggregates usage from Claude Code, Codex, Hermes, OpenClaw, OpenCode, Qoder, DeepSeek Harness, Antigravity, MiniMax Code, Kimi Code and more in one place. A tool with both a desktop app and a CLI counts as one tool.
 - **Local-first** — reads local logs / SQLite only; data stays on your machine. No telemetry. The only upload is the optional WebDAV sync, to a server you choose.
 - **WebDAV sync across Windows and macOS** — combine usage through your own WebDAV storage (Nutstore/坚果云, Nextcloud, a NAS …), manually or on a schedule. Each device publishes its own weekly files and can recover its published history after reinstalling.
 - **Incremental sync** — per-file resume cursors mean only newly appended data is parsed by default; a full re-read is one click away and keeps history whose original logs are already gone.
@@ -61,7 +61,7 @@ It **only reads local files and local SQLite databases**, normalizes and aggrega
 - **In-app updates** — check GitHub Releases and update in place from **Settings → Updates**, with a safe backup-and-rollback swap (an interrupted update never leaves you without an app). Checks run only when you click — no background network.
 - **Export** — CSV / JSON export that **redacts** account / API-key identifiers by default.
 - **Full backup & restore** — export every record plus pricing and budgets to one verified JSON file, and import it on any Mac to get all of it back. Importing only adds missing records and never changes existing ones. The database is also snapshotted automatically before every full re-read, clear, import or data migration, and those snapshots can be imported too.
-- **Windows usage export** — a small standalone program ([tools/windows-exporter](tools/windows-exporter)) exports a Windows PC's Claude Code, Claude Desktop Cowork, Codex, OpenCode and Antigravity usage into a backup file that the Mac app imports.
+- **Windows usage export** — a small standalone program ([tools/windows-exporter](tools/windows-exporter)) exports a Windows PC's Claude Code, Claude Desktop Cowork, Codex, OpenCode, Antigravity, MiniMax Code and Kimi Code usage into a backup file that the Mac app imports.
 
 ---
 
@@ -78,6 +78,9 @@ Built-in adapters include (`AdapterRegistry.defaultAdapters()` has the full list
 | **OpenCode** | `~/.local/share/opencode/opencode.db` | SQLite (message rows, incl. cost fields) |
 | **DeepSeek Harness** | `~/.dsh/sessions/*/*/session.vN.jsonl.zstd` (or `$DSH_HOME/sessions`) | zstd-compressed JSONL event logs (`assistant/message`, `assistant/attempt`, `compaction/summary`), decoded by a built-in zstd decoder |
 | **Antigravity** (desktop app and `agy` CLI) | `~/.gemini/antigravity/conversations/*.db` (desktop), `~/.gemini/antigravity-cli/conversations/*.db` (CLI) | SQLite, one database per conversation; each model call is a protobuf row of `gen_metadata`, decoded by a built-in reader |
+| **Qoder** (Qoder and Qoder CN) | `~/Library/Application Support/Qoder/SharedClientCache/cache/db/local.db` and the same path under `QoderCN` | SQLite (`chat_message` rows); the two editions are one tool |
+| **MiniMax Code** (desktop app and `mcode` CLI) | `~/.minimax/v2/sqlite/runtime-state.sqlite` (shared by both; or `$MINIMAX_DATA_DIR`, plus any `~/.minimax-<name>`) | SQLite (`local_runtime_token_usage`, one row per assistant message; reasoning counts as output) |
+| **Kimi Code** (`kimi` CLI and the Kimi desktop app) | `~/.kimi-code/sessions/**/wire.jsonl` (CLI, or `$KIMI_CODE_HOME`), `~/Library/Application Support/kimi-desktop/daimon-share/daimon/runtime/kimi-code/home/sessions/**/wire.jsonl` (desktop) | JSONL (`usage.record` lines, one per model request); a forked session's copied lines count once |
 
 > **Adding a tool** (Cursor / OpenAI / Gemini …): add a `ToolKind` case in `Models.swift`, implement an adapter, register it in `AdapterRegistry`, add default rows in `UsageStore.defaultPricing()` (mirrored in `tools/windows-exporter/pricing.go`), add the tool to `UsageStore.toolsSeededWhenFirstSeen` so upgrading users receive those rows, and give it a `ToolKind.displayColor` in `Theme.swift`. JSONL-based tools can reuse `LocalJSONLUsageAdapter` by passing a parser closure.
 
@@ -293,7 +296,7 @@ A forked Codex session (a fork, or a subagent) starts its log with a copy of its
 
 ### WebDAV sync across devices
 
-Configure the same account and folder on each device. macOS stores the password in Keychain and Windows encrypts it with current-user DPAPI. Both clients use WebDAV Basic authentication and the same file format.
+Configure the same account and folder on each device. On the Mac, sync runs on demand or automatically every 5 min – 24 h, plus once at launch. macOS stores the password in Keychain and Windows encrypts it with current-user DPAPI. Both clients use WebDAV Basic authentication and the same file format.
 
 - Each device publishes one raw-DEFLATE-compressed usage file per UTC week since 1970. The name `usage_<device>_w<week>_r<revision>_<digest>_<bytes>.tokenscope` lets both clients detect revisions and incomplete uploads. Windows derives its device identifier from the Windows machine GUID and account SID. macOS uses the hardware UUID and home folder.
 - Mirrored records follow their originating device's latest revision. If that device stops publishing a week, another device that still holds the records can preserve them. Locally collected records take precedence on their own device.

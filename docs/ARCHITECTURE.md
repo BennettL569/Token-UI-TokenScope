@@ -1,8 +1,9 @@
 # TokenScope Product & Technical Architecture
 
 > ⚠️ **Historical design note.** This document captures the original prototype design. Several
-> details are now out of date — storage is **SQLite (WAL)**, not in-memory; there are **5 tools**
-> (ClaudeCode, CodeX, Hermes, OpenClaw, **OpenCode**); adapters read **real** local logs/DBs (no
+> details are now out of date — storage is **SQLite (WAL)**, not in-memory; there are **11 tools**
+> (ClaudeCode, CodeX, Hermes, OpenClaw, OpenCode, Qoder, ZCode, DeepSeekHarness, Antigravity,
+> MiniMaxCode, KimiCode); adapters read **real** local logs/DBs (no
 > mocks); and the in-app updater exists. For the current architecture, treat the **README** as the
 > canonical reference. The conceptual sections below (data models, cost, budgets, widgets) still
 > hold.

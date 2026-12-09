@@ -59,6 +59,7 @@ private struct BindingSourceSection: View {
                 Button(lang.select("Refresh this source", "刷新此源")) {
                     Task { await store.refreshAll() }
                 }
+                .scopeSecondaryButtonStyle()
                 .disabled(store.isRefreshing)
             } label: {
                 Text(source.syncStatus.kind == .idle
@@ -105,6 +106,7 @@ private struct BindingSourceSection: View {
 
 struct StatusBadge: View {
     @Environment(\.appLanguage) private var lang
+    @Environment(\.scopeTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var statusChangePulse = 0
     let status: SyncStatus
@@ -157,21 +159,22 @@ struct StatusBadge: View {
 
     private var foregroundColor: Color {
         switch status.kind {
-        case .idle: return .secondary
-        case .syncing: return ScopePalette.accent
-        case .success: return ScopePalette.statusSuccess
-        case .warning: return ScopePalette.statusWarning
-        case .failed: return ScopePalette.statusDanger
+        case .idle: return ScopePalette.secondaryText
+        case .syncing: return ScopePalette.accentText
+        case .success: return ScopePalette.statusSuccessText
+        case .warning: return ScopePalette.statusWarningText
+        case .failed: return ScopePalette.statusDangerText
         }
     }
 
     private var backgroundColor: Color {
+        let tintOpacity = theme.scheme == .dark ? 0.18 : 0.12
         switch status.kind {
         case .idle: return ScopePalette.insetFill
-        case .syncing: return ScopePalette.accent.opacity(0.12)
-        case .success: return ScopePalette.statusSuccess.opacity(0.12)
-        case .warning: return ScopePalette.statusWarning.opacity(0.12)
-        case .failed: return ScopePalette.statusDanger.opacity(0.12)
+        case .syncing: return ScopePalette.accent.opacity(tintOpacity)
+        case .success: return ScopePalette.statusSuccess.opacity(tintOpacity)
+        case .warning: return ScopePalette.statusWarning.opacity(tintOpacity)
+        case .failed: return ScopePalette.statusDanger.opacity(tintOpacity)
         }
     }
 }
@@ -212,7 +215,7 @@ struct AccountsView: View {
                     TableColumn(lang.select("API Key identity", "API Key 标识")) { source in
                         Text(source.apiKeyIdentity)
                             .font(.callout.monospaced())
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(ScopePalette.secondaryText)
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
@@ -220,10 +223,13 @@ struct AccountsView: View {
                     TableColumn("Keychain") { _ in
                         Label(lang.select("Stored locally", "本机保存"), systemImage: "key.fill")
                             .font(.callout)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(ScopePalette.secondaryText)
                     }
                     .width(min: 120, ideal: 140)
                 }
+                // A scrolling table keeps the solid system background: with scroll bars shown (System
+                // Settings › Show scroll bars › Always), the table draws an opaque header corner and
+                // scroller track that would sit on the glass as patches.
                 .tableStyle(.inset(alternatesRowBackgrounds: true))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -255,188 +261,194 @@ struct PricingView: View {
                 )
             )
 
-            ScopeCard {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(lang.select("Add a model price manually", "手动添加模型价格"))
-                            .font(.headline)
-                        Spacer()
-                        Text(lang.select("USD / 1M tokens", "美元 / 百万 tokens"))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
+            ScopeGlassContainer(spacing: 12) {
+                VStack(alignment: .leading, spacing: ScopeMetrics.sectionSpacing) {
+                    ScopeCard {
+                        VStack(alignment: .leading, spacing: 12) {
+                            HStack(alignment: .firstTextBaseline) {
+                                Text(lang.select("Add a model price manually", "手动添加模型价格"))
+                                    .font(.headline)
+                                Spacer()
+                                Text(lang.select("USD / 1M tokens", "美元 / 百万 tokens"))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
 
-                    HStack(alignment: .bottom, spacing: 12) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(lang.select("Tool", "工具"))
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(.secondary)
-                            Picker(lang.select("Tool", "工具"), selection: $newTool) {
-                                ForEach(ToolKind.allCases) { tool in
-                                    Text(tool.rawValue).tag(tool)
+                            HStack(alignment: .bottom, spacing: 12) {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(lang.select("Tool", "工具"))
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(.secondary)
+                                    Picker(lang.select("Tool", "工具"), selection: $newTool) {
+                                        ForEach(ToolKind.allCases) { tool in
+                                            Text(tool.rawValue).tag(tool)
+                                        }
+                                    }
+                                    .labelsHidden()
+                                    .frame(width: 146)
+                                }
+
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(lang.select("Model name", "模型名称"))
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(.secondary)
+                                    TextField(
+                                        lang.select("e.g. gpt-5.5 / claude-opus-4-6", "例如 gpt-5.5 / claude-opus-4-6"),
+                                        text: $newModel
+                                    )
+                                    .textFieldStyle(.roundedBorder)
+                                    .frame(minWidth: 190)
+                                }
+
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(lang.select("Input price", "输入价"))
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(.secondary)
+                                    DecimalField(value: $newInputPrice, accessibilityLabel: lang.select("Input price", "输入价"))
+                                        .frame(width: 88)
+                                }
+
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(lang.select("Output price", "输出价"))
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(.secondary)
+                                    DecimalField(value: $newOutputPrice, accessibilityLabel: lang.select("Output price", "输出价"))
+                                        .frame(width: 88)
+                                }
+
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(lang.select("Cache price", "缓存价"))
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(.secondary)
+                                    DecimalField(value: $newCachePrice, accessibilityLabel: lang.select("Cache price", "缓存价"))
+                                        .frame(width: 88)
+                                }
+
+                                Button {
+                                    addPricing()
+                                } label: {
+                                    Label(lang.select("Add / Update", "添加 / 更新"), systemImage: "plus")
+                                }
+                                .scopePrimaryButtonStyle()
+                                .disabled(newModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            }
+
+                            AnimatedBannerSlot(value: validationMessage) {
+                                if !validationMessage.isEmpty {
+                                    HStack(spacing: 6) {
+                                        Image(systemName: validationIsSuccess ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                                            .font(.caption)
+                                            .foregroundStyle(validationIsSuccess ? ScopePalette.statusSuccess : ScopePalette.statusWarning)
+                                            .accessibilityHidden(true)
+                                        Text(validationMessage)
+                                            .font(.caption)
+                                            .foregroundStyle(validationIsSuccess ? ScopePalette.statusSuccessText : ScopePalette.statusWarningText)
+                                    }
                                 }
                             }
-                            .labelsHidden()
-                            .frame(width: 146)
-                        }
 
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(lang.select("Model name", "模型名称"))
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(.secondary)
-                            TextField(
-                                lang.select("e.g. gpt-5.5 / claude-opus-4-6", "例如 gpt-5.5 / claude-opus-4-6"),
-                                text: $newModel
-                            )
-                            .textFieldStyle(.roundedBorder)
-                            .frame(minWidth: 190)
-                        }
-
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(lang.select("Input price", "输入价"))
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(.secondary)
-                            DecimalField(value: $newInputPrice, accessibilityLabel: lang.select("Input price", "输入价"))
-                                .frame(width: 88)
-                        }
-
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(lang.select("Output price", "输出价"))
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(.secondary)
-                            DecimalField(value: $newOutputPrice, accessibilityLabel: lang.select("Output price", "输出价"))
-                                .frame(width: 88)
-                        }
-
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(lang.select("Cache price", "缓存价"))
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(.secondary)
-                            DecimalField(value: $newCachePrice, accessibilityLabel: lang.select("Cache price", "缓存价"))
-                                .frame(width: 88)
-                        }
-
-                        Button {
-                            addPricing()
-                        } label: {
-                            Label(lang.select("Add / Update", "添加 / 更新"), systemImage: "plus")
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(ScopePalette.accent)
-                        .disabled(newModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    }
-
-                    AnimatedBannerSlot(value: validationMessage) {
-                        if !validationMessage.isEmpty {
-                            HStack(spacing: 6) {
-                                Image(systemName: validationIsSuccess ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                                    .font(.caption)
-                                    .foregroundStyle(validationIsSuccess ? ScopePalette.statusSuccess : ScopePalette.statusWarning)
-                                    .accessibilityHidden(true)
-                                Text(validationMessage)
-                                    .font(.caption)
-                                    .foregroundStyle(validationIsSuccess ? ScopePalette.statusSuccess : ScopePalette.statusWarning)
-                            }
-                        }
-                    }
-
-                    Text(lang.select(
-                        "Note: prices are in USD per million tokens. When a tool and model name match a usage record, its cost is re-estimated using these prices.",
-                        "说明：单价单位为美元 / 百万 tokens。若工具和模型名称与 usage 记录匹配，费用会使用这里的价格重新估算。"
-                    ))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                }
-            }
-
-            ScopeCard(padding: 0) {
-                Table($store.pricing) {
-                    TableColumn(lang.select("Tool", "工具")) { row in
-                        HStack(spacing: 8) {
-                            Circle()
-                                .fill(row.wrappedValue.tool.displayColor)
-                                .frame(width: 7, height: 7)
-                                .accessibilityHidden(true)
-                            Text(row.wrappedValue.tool.rawValue)
-                                .lineLimit(1)
-                        }
-                    }
-                    .width(min: 112, ideal: 136)
-
-                    TableColumn(lang.select("Model", "模型")) { row in
-                        TextField(lang.select("Model", "模型"), text: row.model)
-                            .textFieldStyle(.plain)
-                    }
-                    .width(min: 160, ideal: 220)
-
-                    TableColumn(lang.select("Input", "输入")) { row in
-                        DecimalField(value: row.inputPerMillion, isBordered: false)
-                    }
-                    .width(min: 76, ideal: 96)
-                    .alignment(.trailing)
-
-                    TableColumn(lang.select("Output", "输出")) { row in
-                        DecimalField(value: row.outputPerMillion, isBordered: false)
-                    }
-                    .width(min: 76, ideal: 96)
-                    .alignment(.trailing)
-
-                    TableColumn(lang.select("Cache", "缓存")) { row in
-                        DecimalField(value: row.cachePerMillion, isBordered: false)
-                    }
-                    .width(min: 76, ideal: 96)
-                    .alignment(.trailing)
-
-                    TableColumn(lang.select("Delete", "删除")) { row in
-                        HStack {
-                            Spacer(minLength: 0)
-                            Button(role: .destructive) {
-                                pendingDelete = row.wrappedValue
-                            } label: {
-                                Image(systemName: "trash")
-                                    .foregroundStyle(ScopePalette.statusDanger)
-                            }
-                            .buttonStyle(.borderless)
-                            .help(lang.select("Delete this price", "删除该定价"))
-                            .accessibilityLabel(lang.select(
-                                "Delete \(row.wrappedValue.tool.rawValue) \(row.wrappedValue.model)",
-                                "删除 \(row.wrappedValue.tool.rawValue) \(row.wrappedValue.model)"
+                            Text(lang.select(
+                                "Note: prices are in USD per million tokens. When a tool and model name match a usage record, its cost is re-estimated using these prices.",
+                                "说明：单价单位为美元 / 百万 tokens。若工具和模型名称与 usage 记录匹配，费用会使用这里的价格重新估算。"
                             ))
-                            Spacer(minLength: 0)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                         }
                     }
-                    .width(56)
-                    .alignment(.center)
-                }
-                .tableStyle(.inset(alternatesRowBackgrounds: true))
-                .onChange(of: store.pricing) { _, _ in
-                    store.saveAllPricing()
-                }
-                .confirmationDialog(
-                    lang.select("Delete this price?", "删除该定价？"),
-                    isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
-                    presenting: pendingDelete
-                ) { item in
-                    Button(
-                        lang.select("Delete \(item.tool.rawValue) / \(item.model)", "删除 \(item.tool.rawValue) / \(item.model)"),
-                        role: .destructive
-                    ) {
-                        store.deletePricing(item)
-                        validationIsSuccess = true
-                        validationMessage = lang.select(
-                            "Deleted price for \(item.tool.rawValue) / \(item.model)",
-                            "已删除 \(item.tool.rawValue) / \(item.model) 的定价"
-                        )
-                        pendingDelete = nil
+
+                    ScopeCard(padding: 0) {
+                        Table($store.pricing) {
+                            TableColumn(lang.select("Tool", "工具")) { row in
+                                HStack(spacing: 8) {
+                                    Circle()
+                                        .fill(row.wrappedValue.tool.displayColor)
+                                        .frame(width: 7, height: 7)
+                                        .accessibilityHidden(true)
+                                    Text(row.wrappedValue.tool.rawValue)
+                                        .lineLimit(1)
+                                }
+                            }
+                            .width(min: 112, ideal: 136)
+
+                            TableColumn(lang.select("Model", "模型")) { row in
+                                TextField(lang.select("Model", "模型"), text: row.model)
+                                    .textFieldStyle(.plain)
+                            }
+                            .width(min: 160, ideal: 220)
+
+                            TableColumn(lang.select("Input", "输入")) { row in
+                                DecimalField(value: row.inputPerMillion, isBordered: false)
+                            }
+                            .width(min: 76, ideal: 96)
+                            .alignment(.trailing)
+
+                            TableColumn(lang.select("Output", "输出")) { row in
+                                DecimalField(value: row.outputPerMillion, isBordered: false)
+                            }
+                            .width(min: 76, ideal: 96)
+                            .alignment(.trailing)
+
+                            TableColumn(lang.select("Cache", "缓存")) { row in
+                                DecimalField(value: row.cachePerMillion, isBordered: false)
+                            }
+                            .width(min: 76, ideal: 96)
+                            .alignment(.trailing)
+
+                            TableColumn(lang.select("Delete", "删除")) { row in
+                                HStack {
+                                    Spacer(minLength: 0)
+                                    Button(role: .destructive) {
+                                        pendingDelete = row.wrappedValue
+                                    } label: {
+                                        Image(systemName: "trash")
+                                            .foregroundStyle(ScopePalette.statusDanger)
+                                    }
+                                    .buttonStyle(.borderless)
+                                    .help(lang.select("Delete this price", "删除该定价"))
+                                    .accessibilityLabel(lang.select(
+                                        "Delete \(row.wrappedValue.tool.rawValue) \(row.wrappedValue.model)",
+                                        "删除 \(row.wrappedValue.tool.rawValue) \(row.wrappedValue.model)"
+                                    ))
+                                    Spacer(minLength: 0)
+                                }
+                            }
+                            .width(56)
+                            .alignment(.center)
+                        }
+                        // A scrolling table keeps the solid system background: with scroll bars shown (System
+                        // Settings › Show scroll bars › Always), the table draws an opaque header corner and
+                        // scroller track that would sit on the glass as patches.
+                        .tableStyle(.inset(alternatesRowBackgrounds: true))
+                        .onChange(of: store.pricing) { _, _ in
+                            store.saveAllPricing()
+                        }
+                        .confirmationDialog(
+                            lang.select("Delete this price?", "删除该定价？"),
+                            isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
+                            presenting: pendingDelete
+                        ) { item in
+                            Button(
+                                lang.select("Delete \(item.tool.rawValue) / \(item.model)", "删除 \(item.tool.rawValue) / \(item.model)"),
+                                role: .destructive
+                            ) {
+                                store.deletePricing(item)
+                                validationIsSuccess = true
+                                validationMessage = lang.select(
+                                    "Deleted price for \(item.tool.rawValue) / \(item.model)",
+                                    "已删除 \(item.tool.rawValue) / \(item.model) 的定价"
+                                )
+                                pendingDelete = nil
+                            }
+                            Button(lang.select("Cancel", "取消"), role: .cancel) { pendingDelete = nil }
+                        } message: { _ in
+                            Text(lang.select(
+                                "This only removes the price entry; historical usage records are unaffected. You can re-add it anytime.",
+                                "仅删除该价格条目，不影响历史用量记录，可随时重新添加。"
+                            ))
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
-                    Button(lang.select("Cancel", "取消"), role: .cancel) { pendingDelete = nil }
-                } message: { _ in
-                    Text(lang.select(
-                        "This only removes the price entry; historical usage records are unaffected. You can re-add it anytime.",
-                        "仅删除该价格条目，不影响历史用量记录，可随时重新添加。"
-                    ))
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .padding(.horizontal, ScopeMetrics.pageHorizontalPadding)
@@ -602,6 +614,7 @@ struct BudgetsView: View {
                                 )
                                 if !reduceMotion { savePulse += 1 }
                             }
+                            .scopeSecondaryButtonStyle()
                             .fixedSize()
                         }
                     }
@@ -617,8 +630,7 @@ struct BudgetsView: View {
                     } label: {
                         Label(lang.select("Save All Budgets", "保存全部预算"), systemImage: "checkmark.circle")
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(ScopePalette.accent)
+                    .scopePrimaryButtonStyle()
 
                     Button {
                         store.budgets = UsageStore.defaultBudgets()
@@ -628,6 +640,7 @@ struct BudgetsView: View {
                     } label: {
                         Label(lang.select("Restore Defaults", "恢复默认"), systemImage: "arrow.counterclockwise")
                     }
+                    .scopeSecondaryButtonStyle()
 
                     if !saveMessage.isEmpty {
                         HStack(spacing: 4) {
@@ -638,7 +651,7 @@ struct BudgetsView: View {
                                 .accessibilityHidden(true)
                             Text(saveMessage)
                                 .font(.caption)
-                                .foregroundStyle(ScopePalette.statusSuccess)
+                                .foregroundStyle(ScopePalette.statusSuccessText)
                         }
                         .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.95)))
                     }

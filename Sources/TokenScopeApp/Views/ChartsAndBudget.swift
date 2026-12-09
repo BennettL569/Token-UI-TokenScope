@@ -4,6 +4,7 @@ import TokenScopeCore
 
 struct TrendChartView: View {
     @Environment(\.appLanguage) private var lang
+    @Environment(\.scopeTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let buckets: [TrendBucket]
 
@@ -133,7 +134,7 @@ struct TrendChartView: View {
                     Chart {
                         if let hoveredBar {
                             RuleMark(x: .value(lang.select("Period", "时间"), hoveredBar.key))
-                                .foregroundStyle(ScopePalette.accent.opacity(0.28))
+                                .foregroundStyle(ScopePalette.accent.opacity(0.35))
                                 .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
                                 .zIndex(-1)
                         }
@@ -144,16 +145,16 @@ struct TrendChartView: View {
                                 y: .value("Tokens", segment.tokens)
                             )
                             .foregroundStyle(by: .value("Series", segment.series.rawValue))
-                            .cornerRadius(2)
+                            .cornerRadius(3)
                             .opacity(hoveredKey == nil || hoveredKey == segment.key ? 1.0 : 0.42)
                             .accessibilityLabel(Text(segment.label))
                             .accessibilityValue(Text("\(seriesName(segment.series)) \(ScopeFormat.tokens(Int(segment.tokens.rounded())))"))
                         }
                     }
                     .chartForegroundStyleScale([
-                        TokenSeries.cache.rawValue: ScopePalette.chartCache,
-                        TokenSeries.input.rawValue: ScopePalette.chartInput,
-                        TokenSeries.output.rawValue: ScopePalette.chartOutput
+                        TokenSeries.cache.rawValue: barGradient(for: ScopePalette.chartCache),
+                        TokenSeries.input.rawValue: barGradient(for: ScopePalette.chartInput),
+                        TokenSeries.output.rawValue: barGradient(for: ScopePalette.chartOutput)
                     ])
                     .chartYScale(domain: 0...yDomainMax)
                     // Fixed bar order. A categorical axis otherwise orders values by first appearance,
@@ -164,12 +165,12 @@ struct TrendChartView: View {
                     .chartYAxis {
                         AxisMarks(position: .trailing, values: .automatic(desiredCount: 4)) { value in
                             AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5))
-                                .foregroundStyle(ScopePalette.separator.opacity(0.6))
+                                .foregroundStyle(ScopePalette.separator.opacity(0.48))
                             AxisValueLabel {
                                 if let doubleVal = value.as(Double.self) {
                                     Text(ScopeFormat.compactTokens(Int(doubleVal.rounded())))
                                         .font(.caption2.monospacedDigit())
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(ScopePalette.secondaryText)
                                 }
                             }
                         }
@@ -181,7 +182,7 @@ struct TrendChartView: View {
                                     // Wider than a narrow bar's band; neighbours are skipped (axisKeys), so it can overflow.
                                     Text(bucket.label)
                                         .font(.caption2.monospacedDigit())
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(ScopePalette.secondaryText)
                                         .lineLimit(1)
                                         .fixedSize()
                                 }
@@ -294,15 +295,26 @@ struct TrendChartView: View {
         Dictionary(keys.map { ($0, value) }, uniquingKeysWith: { first, _ in first })
     }
 
+    private func barGradient(for color: Color) -> LinearGradient {
+        LinearGradient(
+            colors: [
+                color,
+                color.opacity(theme.scheme == .dark ? 0.72 : 0.78)
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+    }
+
     private func legendItem(_ text: String, color: Color) -> some View {
         HStack(spacing: 5) {
-            RoundedRectangle(cornerRadius: 2, style: .continuous)
+            Circle()
                 .fill(color)
                 .frame(width: 8, height: 8)
                 .accessibilityHidden(true)
             Text(text)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(ScopePalette.secondaryText)
         }
     }
 }
@@ -310,11 +322,12 @@ struct TrendChartView: View {
 private struct TrendHoverReadout: View {
     @Environment(\.appLanguage) private var lang
     @Environment(\.scopeTheme) private var theme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     let bucket: TrendBucket
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: ScopeMetrics.innerCornerRadius + 2, style: .continuous)
-        VStack(alignment: .leading, spacing: 6) {
+        let shape = RoundedRectangle(cornerRadius: ScopeMetrics.popoverCornerRadius, style: .continuous)
+        let content = VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(bucket.label)
                     .font(.caption.weight(.semibold).monospacedDigit())
@@ -345,19 +358,24 @@ private struct TrendHoverReadout: View {
                 )
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background {
-            if theme.isHighContrast {
-                shape.fill(ScopePalette.cardFillHighContrast)
-            } else {
-                shape.fill(.regularMaterial)
-            }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+
+        if reduceTransparency || theme.isHighContrast {
+            content
+                .background(theme.cardFill, in: shape)
+                .overlay(shape.strokeBorder(theme.cardBorder, lineWidth: theme.isHighContrast ? 1.5 : 1))
+                .shadow(color: Color.black.opacity(theme.scheme == .dark ? 0.35 : 0.12), radius: 10, x: 0, y: 4)
+        } else if #available(macOS 26, *) {
+            content
+                .clipShape(shape)
+                .glassEffect(.regular, in: shape)
+        } else {
+            content
+                .background(.regularMaterial, in: shape)
+                .overlay(shape.strokeBorder(theme.cardBorder, lineWidth: 1))
+                .shadow(color: Color.black.opacity(theme.scheme == .dark ? 0.35 : 0.12), radius: 10, x: 0, y: 4)
         }
-        .overlay(
-            shape.strokeBorder(theme.cardBorder, lineWidth: theme.isHighContrast ? 1.5 : 1)
-        )
-        .shadow(color: Color.black.opacity(theme.scheme == .dark ? 0.35 : 0.12), radius: 10, x: 0, y: 4)
     }
 
     private func readoutRow(label: String, value: Int, color: Color) -> some View {
@@ -368,7 +386,7 @@ private struct TrendHoverReadout: View {
                 .accessibilityHidden(true)
             Text(label)
                 .font(.caption2)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(ScopePalette.secondaryText)
             Spacer(minLength: 6)
             Text(ScopeFormat.tokens(value))
                 .font(.caption2.weight(.medium).monospacedDigit())
@@ -434,7 +452,13 @@ private struct BudgetRowView: View {
     private var tint: Color {
         if row.activeProgress >= 1 { return ScopePalette.statusDanger }
         if row.activeProgress >= 0.8 { return ScopePalette.statusWarning }
-        return ScopePalette.accent
+        return ScopePalette.statusSuccess
+    }
+
+    private var textTint: Color {
+        if row.activeProgress >= 1 { return ScopePalette.statusDangerText }
+        if row.activeProgress >= 0.8 { return ScopePalette.statusWarningText }
+        return .primary
     }
 
     var body: some View {
@@ -462,7 +486,7 @@ private struct BudgetRowView: View {
                 }
                 Text("\(Int(progress * 100))%")
                     .font(.subheadline.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(progress >= 0.8 ? tint : .primary)
+                    .foregroundStyle(textTint)
                     .numericRoll(value: progress * 100, reduceMotion: reduceMotion)
             }
 
@@ -476,7 +500,7 @@ private struct BudgetRowView: View {
                 Text("\(ScopeFormat.tokens(usage.totalTokens)) / \(ScopeFormat.tokens(rule.tokenLimit)) · \(DecimalFormatting.currency(usage.estimatedCost)) / \(DecimalFormatting.currency(rule.costLimit))")
             }
             .font(.caption.monospacedDigit())
-            .foregroundStyle(.secondary)
+            .foregroundStyle(ScopePalette.secondaryText)
             .lineLimit(1)
             .minimumScaleFactor(0.85)
         }

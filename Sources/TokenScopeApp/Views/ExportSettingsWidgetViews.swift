@@ -5,6 +5,7 @@ import TokenScopeCore
 struct ExportView: View {
     @EnvironmentObject private var store: UsageStore
     @Environment(\.appLanguage) private var lang
+    @Environment(\.scopeTheme) private var theme
     @State private var format: ExportFormat = .csv
     @State private var includeIdentifiers = false
     @State private var preview = ""
@@ -64,16 +65,17 @@ struct ExportView: View {
                 Button(action: exportBackup) {
                     Label(lang.select("Export full backup…", "导出完整备份…"), systemImage: "square.and.arrow.up")
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(ScopePalette.accent)
+                .scopePrimaryButtonStyle()
 
                 Button(action: chooseBackupToImport) {
                     Label(lang.select("Import backup…", "导入备份…"), systemImage: "square.and.arrow.down")
                 }
+                .scopeSecondaryButtonStyle()
 
                 Button(action: openSafetyBackups) {
                     Label(lang.select("Automatic backups", "自动备份"), systemImage: "folder")
                 }
+                .scopeSecondaryButtonStyle()
 
                 if backupBusy {
                     ProgressView()
@@ -141,6 +143,7 @@ struct ExportView: View {
                         includeIdentifiers: includeIdentifiers
                     )) ?? lang.select("Export failed", "导出失败")
                 }
+                .scopeSecondaryButtonStyle()
                 Spacer(minLength: 0)
             }
 
@@ -150,7 +153,7 @@ struct ExportView: View {
                 .padding(6)
                 .scrollContentBackground(.hidden)
                 .background(Color(nsColor: .textBackgroundColor), in: wellShape)
-                .overlay(wellShape.strokeBorder(ScopePalette.cardBorder, lineWidth: 1))
+                .overlay(wellShape.strokeBorder(theme.cardBorder, lineWidth: theme.isHighContrast ? 1.5 : 1))
         } header: {
             Text(lang.select("Report export", "报表导出"))
                 .textCase(nil)
@@ -242,6 +245,7 @@ struct SettingsView: View {
     @EnvironmentObject private var store: UsageStore
     @EnvironmentObject private var updater: UpdateManager
     @Environment(\.appLanguage) private var lang
+    @Environment(\.scopeTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(UpdateManager.autoCheckDefaultsKey) private var autoCheckUpdates = false
     @State private var confirmClear = false
@@ -303,6 +307,7 @@ struct SettingsView: View {
                             systemImage: "arrow.triangle.2.circlepath"
                         )
                     }
+                    .scopeSecondaryButtonStyle()
                     .disabled(store.isRefreshing)
                 }
             } header: {
@@ -346,6 +351,7 @@ struct SettingsView: View {
                     Button(role: .destructive) { confirmClear = true } label: {
                         Label(lang.select("Clear local statistics", "一键清除本地统计数据"), systemImage: "trash")
                     }
+                    .scopeSecondaryButtonStyle()
                 }
             } header: {
                 Text(lang.select("Privacy & Data", "隐私与数据"))
@@ -445,6 +451,7 @@ struct SettingsView: View {
                         )
                     }
                 }
+                .scopeSecondaryButtonStyle()
                 .disabled(updater.isBusy)
 
                 Button {
@@ -452,8 +459,7 @@ struct SettingsView: View {
                 } label: {
                     Label(lang.select("Update Now", "立即更新"), systemImage: "square.and.arrow.down.on.square")
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(ScopePalette.accent)
+                .scopePrimaryButtonStyle()
                 .disabled(!updater.canInstall)
 
                 if case .manualDownload = updater.phase {
@@ -462,6 +468,7 @@ struct SettingsView: View {
                     } label: {
                         Label(lang.select("Open Releases Page", "前往下载页"), systemImage: "safari")
                     }
+                    .scopeSecondaryButtonStyle()
                 }
 
                 if updater.isBusy {
@@ -505,7 +512,7 @@ struct SettingsView: View {
                 }
                 .padding(10)
                 .background(Color(nsColor: .textBackgroundColor), in: notesShape)
-                .overlay(notesShape.strokeBorder(ScopePalette.cardBorder, lineWidth: 1))
+                .overlay(notesShape.strokeBorder(theme.cardBorder, lineWidth: theme.isHighContrast ? 1.5 : 1))
             }
 
             Toggle(
@@ -572,9 +579,9 @@ struct SettingsView: View {
 
     private var updateStatusColor: Color {
         switch updater.phase {
-        case .available, .manualDownload: return ScopePalette.statusSuccess
-        case .failed: return ScopePalette.statusWarning
-        default: return .secondary
+        case .available, .manualDownload: return ScopePalette.statusSuccessText
+        case .failed: return ScopePalette.statusWarningText
+        default: return ScopePalette.secondaryText
         }
     }
 
@@ -641,6 +648,7 @@ struct WidgetGuideView: View {
                     Button(lang.select("Write Widget summary JSON", "写入 Widget 摘要 JSON")) {
                         try? WidgetSummaryStore.save(store.widgetSummary())
                     }
+                    .scopeSecondaryButtonStyle()
                 }
             } header: {
                 Text(lang.select("Shared Summary", "共享摘要"))
@@ -681,6 +689,10 @@ struct MenuBarMiniPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
+                Image(systemName: "gauge.with.dots.needle.50percent")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(ScopePalette.accent)
+                    .accessibilityHidden(true)
                 Text("TokenScope")
                     .font(.headline)
                 Spacer()
@@ -694,21 +706,22 @@ struct MenuBarMiniPanel: View {
 
             VStack(spacing: 8) {
                 ForEach(menuBarRows) { row in
+                    let isToday = row.id == .today
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text(row.label)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
+                            .font(.subheadline.weight(isToday ? .medium : .regular))
+                            .foregroundStyle(isToday ? .primary : .secondary)
                             .frame(width: 72, alignment: .leading)
 
                         Text("\(ScopeFormat.tokens(row.usage.totalTokens)) tok")
-                            .font(.subheadline.monospacedDigit())
+                            .font(.subheadline.weight(isToday ? .semibold : .regular).monospacedDigit())
                             .foregroundStyle(.primary)
                             .frame(maxWidth: .infinity, alignment: .trailing)
                             .numericRoll(value: Double(row.usage.totalTokens), reduceMotion: reduceMotion)
 
                         Text(DecimalFormatting.currency(row.usage.estimatedCost))
-                            .font(.subheadline.weight(.medium).monospacedDigit())
-                            .foregroundStyle(.secondary)
+                            .font(.subheadline.weight(isToday ? .semibold : .medium).monospacedDigit())
+                            .foregroundStyle(isToday ? ScopePalette.accentText : ScopePalette.secondaryText)
                             .frame(width: 76, alignment: .trailing)
                             .numericRoll(
                                 value: NSDecimalNumber(decimal: row.usage.estimatedCost).doubleValue,
@@ -734,6 +747,7 @@ struct MenuBarMiniPanel: View {
                         )
                     }
                 }
+                .scopeSecondaryButtonStyle()
                 .controlSize(.small)
                 .disabled(store.isRefreshing)
                 Spacer()

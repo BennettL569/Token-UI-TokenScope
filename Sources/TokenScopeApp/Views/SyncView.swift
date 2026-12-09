@@ -78,11 +78,13 @@ struct SyncView: View {
                     } label: {
                         Label(lang.select("Test and save", "测试并保存"), systemImage: "checkmark.circle")
                     }
+                    .scopeSecondaryButtonStyle()
                     .disabled(server.trimmingCharacters(in: .whitespaces).isEmpty || store.isSyncing)
 
                     Button(role: .destructive) { confirmDisconnect = true } label: {
                         Label(lang.select("Remove account", "移除账号"), systemImage: "trash")
                     }
+                    .scopeSecondaryButtonStyle()
                     .disabled(store.isSyncing)
                 } else {
                     Button {
@@ -90,8 +92,7 @@ struct SyncView: View {
                     } label: {
                         Label(lang.select("Test and save", "测试并保存"), systemImage: "checkmark.circle")
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(ScopePalette.accent)
+                    .scopePrimaryButtonStyle()
                     .disabled(server.trimmingCharacters(in: .whitespaces).isEmpty || store.isSyncing)
                 }
 
@@ -165,8 +166,7 @@ struct SyncView: View {
                         )
                     }
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(ScopePalette.accent)
+                .scopePrimaryButtonStyle()
                 .disabled(store.isSyncing)
 
                 if store.isSyncing {

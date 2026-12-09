@@ -30,29 +30,35 @@ struct DashboardView: View {
 
                 metricsSection
 
-                HStack(alignment: .top, spacing: ScopeMetrics.sectionSpacing) {
-                    TrendChartView(buckets: store.dashboardSnapshot.trend)
-                        .frame(maxWidth: .infinity)
-                    BudgetOverviewView(
-                        rows: store.dashboardSnapshot.budgetRows,
-                        budgetProgressMode: $store.budgetProgressMode
-                    )
-                    .frame(width: 324)
+                ScopeGlassContainer(spacing: 12) {
+                    HStack(alignment: .top, spacing: ScopeMetrics.sectionSpacing) {
+                        TrendChartView(buckets: store.dashboardSnapshot.trend)
+                            .frame(maxWidth: .infinity)
+                        BudgetOverviewView(
+                            rows: store.dashboardSnapshot.budgetRows,
+                            budgetProgressMode: $store.budgetProgressMode
+                        )
+                        .frame(width: 324)
+                    }
                 }
 
-                HStack(alignment: .top, spacing: ScopeMetrics.sectionSpacing) {
-                    ToolDistributionView(
-                        groups: store.dashboardSnapshot.toolGroups,
-                        activeFilterSummary: activeFilterSummary,
-                        onClearFilter: activeFilterSummary == nil ? nil : {
-                            store.searchText = ""
-                            store.selectedTool = nil
-                        }
-                    )
-                    .frame(minWidth: 340, idealWidth: 384, maxWidth: 424)
+                ScopeGlassContainer(spacing: 12) {
+                    HStack(alignment: .top, spacing: ScopeMetrics.sectionSpacing) {
+                        ToolDistributionView(
+                            groups: store.dashboardSnapshot.toolGroups,
+                            activeFilterSummary: activeFilterSummary,
+                            onClearFilter: activeFilterSummary == nil ? nil : {
+                                store.searchText = ""
+                                store.selectedTool = nil
+                            }
+                        )
+                        .frame(minWidth: 340, idealWidth: 384, maxWidth: 424)
 
-                    RecentUsageView(records: store.dashboardSnapshot.recentRecords)
-                        .frame(maxWidth: .infinity)
+                        RecentUsageView(records: store.dashboardSnapshot.recentRecords)
+                            .frame(maxWidth: .infinity)
+                    }
+                    // Both cards take the taller one's height.
+                    .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -93,92 +99,95 @@ struct DashboardView: View {
             )
         }()
 
-        return VStack(alignment: .leading, spacing: 12) {
-            // Tier 1: Primary time-horizon headlines (Today, This Week, This Month).
-            HStack(spacing: ScopeMetrics.sectionSpacing) {
-                HeadlineMetricCard(
-                    title: lang.select("Today Tokens", "今日 Tokens"),
-                    value: ScopeFormat.tokens(snapshot.today.totalTokens),
-                    numericValue: Double(snapshot.today.totalTokens),
-                    subtitle: DecimalFormatting.currency(snapshot.today.estimatedCost),
-                    subtitleNumericValue: NSDecimalNumber(decimal: snapshot.today.estimatedCost).doubleValue,
-                    emphasizeSubtitle: true
-                )
-                HeadlineMetricCard(
-                    title: lang.select("This Week Tokens", "本周 Tokens"),
-                    value: ScopeFormat.tokens(snapshot.week.totalTokens),
-                    numericValue: Double(snapshot.week.totalTokens),
-                    subtitle: lang.select(
-                        "Cache hit \(ScopeFormat.percent(snapshot.week.cacheHitRate))",
-                        "缓存命中 \(ScopeFormat.percent(snapshot.week.cacheHitRate))"
-                    ),
-                    subtitleNumericValue: snapshot.week.cacheHitRate
-                )
-                HeadlineMetricCard(
-                    title: lang.select("This Month Tokens", "本月 Tokens"),
-                    value: ScopeFormat.tokens(snapshot.month.totalTokens),
-                    numericValue: Double(snapshot.month.totalTokens),
-                    subtitle: lang.select(
-                        "Cache hit \(ScopeFormat.percent(snapshot.month.cacheHitRate))",
-                        "缓存命中 \(ScopeFormat.percent(snapshot.month.cacheHitRate))"
-                    ),
-                    subtitleNumericValue: snapshot.month.cacheHitRate
-                )
-            }
-
-            // Tier 2: Filtered range & breakdown ledger strip (5 compact metrics divided by hairlines).
-            ScopeCard(padding: 0) {
-                HStack(spacing: 0) {
-                    SecondaryMetricCell(
-                        title: lang.select("Selected Range Tokens", "所选范围 Tokens"),
-                        value: ScopeFormat.tokens(snapshot.selected.totalTokens),
-                        numericValue: Double(snapshot.selected.totalTokens),
-                        subtitle: selectedRangeSubtitle(usage: snapshot.selected)
+        return ScopeGlassContainer(spacing: 10) {
+            VStack(alignment: .leading, spacing: 12) {
+                // Tier 1: Primary time-horizon headlines (Today, This Week, This Month).
+                HStack(spacing: ScopeMetrics.sectionSpacing) {
+                    HeadlineMetricCard(
+                        title: lang.select("Today Tokens", "今日 Tokens"),
+                        value: ScopeFormat.tokens(snapshot.today.totalTokens),
+                        numericValue: Double(snapshot.today.totalTokens),
+                        subtitle: DecimalFormatting.currency(snapshot.today.estimatedCost),
+                        subtitleNumericValue: NSDecimalNumber(decimal: snapshot.today.estimatedCost).doubleValue,
+                        emphasizeSubtitle: true,
+                        glassTint: ScopePalette.heroGlassTint
                     )
-                    Divider()
-                    SecondaryMetricCell(
-                        title: lang.select("Requests", "请求数"),
-                        value: ScopeFormat.tokens(snapshot.selected.requestCount),
-                        numericValue: Double(snapshot.selected.requestCount),
+                    HeadlineMetricCard(
+                        title: lang.select("This Week Tokens", "本周 Tokens"),
+                        value: ScopeFormat.tokens(snapshot.week.totalTokens),
+                        numericValue: Double(snapshot.week.totalTokens),
                         subtitle: lang.select(
-                            "All \(ScopeFormat.tokens(snapshot.all.requestCount)) requests",
-                            "全部 \(ScopeFormat.tokens(snapshot.all.requestCount)) 次"
-                        )
-                    )
-                    Divider()
-                    SecondaryMetricCell(
-                        title: lang.select("Cache Creation", "缓存创建"),
-                        value: cacheCreationUnavailable ? "N/A" : ScopeFormat.tokens(snapshot.selected.cacheCreationTokens),
-                        numericValue: cacheCreationUnavailable ? nil : Double(snapshot.selected.cacheCreationTokens),
-                        subtitle: lang.select(
-                            "Cache read \(ScopeFormat.tokens(snapshot.selected.cacheReadTokens))",
-                            "缓存读取 \(ScopeFormat.tokens(snapshot.selected.cacheReadTokens))"
+                            "Cache hit \(ScopeFormat.percent(snapshot.week.cacheHitRate))",
+                            "缓存命中 \(ScopeFormat.percent(snapshot.week.cacheHitRate))"
                         ),
-                        isMutedValue: cacheCreationUnavailable,
-                        hint: cacheCreationHint
+                        subtitleNumericValue: snapshot.week.cacheHitRate
                     )
-                    Divider()
-                    SecondaryMetricCell(
-                        title: lang.select("Cache Hit", "缓存命中"),
-                        value: ScopeFormat.percent(snapshot.selected.cacheHitRate),
-                        numericValue: snapshot.selected.cacheHitRate,
+                    HeadlineMetricCard(
+                        title: lang.select("This Month Tokens", "本月 Tokens"),
+                        value: ScopeFormat.tokens(snapshot.month.totalTokens),
+                        numericValue: Double(snapshot.month.totalTokens),
                         subtitle: lang.select(
-                            "Selected-range cache \(ScopeFormat.tokens(snapshot.selected.cacheTokens)) tokens",
-                            "所选范围缓存 \(ScopeFormat.tokens(snapshot.selected.cacheTokens)) tokens"
-                        )
-                    )
-                    Divider()
-                    SecondaryMetricCell(
-                        title: lang.select("All Tokens", "全部 Tokens"),
-                        value: ScopeFormat.tokens(snapshot.all.totalTokens),
-                        numericValue: Double(snapshot.all.totalTokens),
-                        subtitle: lang.select(
-                            "Cache \(ScopeFormat.tokens(snapshot.all.cacheTokens)) · hit \(ScopeFormat.percent(snapshot.all.cacheHitRate))",
-                            "缓存 \(ScopeFormat.tokens(snapshot.all.cacheTokens)) · 命中 \(ScopeFormat.percent(snapshot.all.cacheHitRate))"
-                        )
+                            "Cache hit \(ScopeFormat.percent(snapshot.month.cacheHitRate))",
+                            "缓存命中 \(ScopeFormat.percent(snapshot.month.cacheHitRate))"
+                        ),
+                        subtitleNumericValue: snapshot.month.cacheHitRate
                     )
                 }
-                .fixedSize(horizontal: false, vertical: true)
+
+                // Tier 2: Filtered range & breakdown ledger strip (5 compact metrics divided by hairlines).
+                ScopeCard(padding: 0) {
+                    HStack(spacing: 0) {
+                        SecondaryMetricCell(
+                            title: lang.select("Selected Range Tokens", "所选范围 Tokens"),
+                            value: ScopeFormat.tokens(snapshot.selected.totalTokens),
+                            numericValue: Double(snapshot.selected.totalTokens),
+                            subtitle: selectedRangeSubtitle(usage: snapshot.selected)
+                        )
+                        Divider()
+                        SecondaryMetricCell(
+                            title: lang.select("Requests", "请求数"),
+                            value: ScopeFormat.tokens(snapshot.selected.requestCount),
+                            numericValue: Double(snapshot.selected.requestCount),
+                            subtitle: lang.select(
+                                "All \(ScopeFormat.tokens(snapshot.all.requestCount)) requests",
+                                "全部 \(ScopeFormat.tokens(snapshot.all.requestCount)) 次"
+                            )
+                        )
+                        Divider()
+                        SecondaryMetricCell(
+                            title: lang.select("Cache Creation", "缓存创建"),
+                            value: cacheCreationUnavailable ? "N/A" : ScopeFormat.tokens(snapshot.selected.cacheCreationTokens),
+                            numericValue: cacheCreationUnavailable ? nil : Double(snapshot.selected.cacheCreationTokens),
+                            subtitle: lang.select(
+                                "Cache read \(ScopeFormat.tokens(snapshot.selected.cacheReadTokens))",
+                                "缓存读取 \(ScopeFormat.tokens(snapshot.selected.cacheReadTokens))"
+                            ),
+                            isMutedValue: cacheCreationUnavailable,
+                            hint: cacheCreationHint
+                        )
+                        Divider()
+                        SecondaryMetricCell(
+                            title: lang.select("Cache Hit", "缓存命中"),
+                            value: ScopeFormat.percent(snapshot.selected.cacheHitRate),
+                            numericValue: snapshot.selected.cacheHitRate,
+                            subtitle: lang.select(
+                                "Selected-range cache \(ScopeFormat.tokens(snapshot.selected.cacheTokens)) tokens",
+                                "所选范围缓存 \(ScopeFormat.tokens(snapshot.selected.cacheTokens)) tokens"
+                            )
+                        )
+                        Divider()
+                        SecondaryMetricCell(
+                            title: lang.select("All Tokens", "全部 Tokens"),
+                            value: ScopeFormat.tokens(snapshot.all.totalTokens),
+                            numericValue: Double(snapshot.all.totalTokens),
+                            subtitle: lang.select(
+                                "Cache \(ScopeFormat.tokens(snapshot.all.cacheTokens)) · hit \(ScopeFormat.percent(snapshot.all.cacheHitRate))",
+                                "缓存 \(ScopeFormat.tokens(snapshot.all.cacheTokens)) · 命中 \(ScopeFormat.percent(snapshot.all.cacheHitRate))"
+                            )
+                        )
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
     }
@@ -200,13 +209,14 @@ private struct HeadlineMetricCard: View {
     let subtitle: String
     var subtitleNumericValue: Double? = nil
     var emphasizeSubtitle: Bool = false
+    var glassTint: Color? = nil
 
     var body: some View {
-        ScopeCard(interactive: true, showsAccentSheen: true) {
+        ScopeCard(interactive: true, glassTint: glassTint) {
             VStack(alignment: .leading, spacing: 6) {
                 Text(title)
                     .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ScopePalette.secondaryText)
                     .lineLimit(1)
 
                 Text(value)
@@ -226,8 +236,8 @@ private struct HeadlineMetricCard: View {
                         Text(subtitle)
                     }
                 }
-                .font(.callout.monospacedDigit().weight(emphasizeSubtitle ? .medium : .regular))
-                .foregroundStyle(emphasizeSubtitle ? ScopePalette.accent : .secondary)
+                .font(.callout.monospacedDigit().weight(emphasizeSubtitle ? .semibold : .regular))
+                .foregroundStyle(emphasizeSubtitle ? ScopePalette.accentText : ScopePalette.secondaryText)
                 .lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -250,13 +260,13 @@ private struct SecondaryMetricCell: View {
             HStack(spacing: 4) {
                 Text(title)
                     .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ScopePalette.secondaryText)
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
                 if let hint {
                     Image(systemName: "info.circle")
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(ScopePalette.secondaryText)
                         .accessibilityLabel(hint)
                 }
             }
@@ -272,13 +282,13 @@ private struct SecondaryMetricCell: View {
             }
             .font(.system(size: 17, weight: .semibold, design: .default))
             .monospacedDigit()
-            .foregroundStyle(isMutedValue ? .secondary : .primary)
+            .foregroundStyle(isMutedValue ? ScopePalette.secondaryText : .primary)
             .minimumScaleFactor(0.75)
             .lineLimit(1)
 
             Text(subtitle)
                 .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
+                .foregroundStyle(ScopePalette.secondaryText)
                 .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -296,7 +306,9 @@ private struct SecondaryMetricCell: View {
 struct RangeFilterBar: View {
     @EnvironmentObject private var store: UsageStore
     @Environment(\.appLanguage) private var lang
+    @Environment(\.scopeTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @FocusState private var searchFocused: Bool
 
     /// Local mirror of the search field. Keystrokes update this immediately, but the store's
@@ -311,7 +323,7 @@ struct RangeFilterBar: View {
     @State private var customEndDraft = Date()
 
     var body: some View {
-        FilterBarSurface(padding: 12) {
+        FilterBarSurface(padding: ScopeMetrics.filterBarPadding) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .center, spacing: 12) {
                     Picker(lang.select("Time Range", "时间范围"), selection: $store.selectedRange) {
@@ -321,7 +333,7 @@ struct RangeFilterBar: View {
                     }
                     .labelsHidden()
                     .pickerStyle(.segmented)
-                    .frame(minWidth: 260, idealWidth: 320, maxWidth: 360)
+                    .fixedSize()
                     .accessibilityLabel(lang.select("Time Range", "时间范围"))
 
                     Picker(
@@ -394,6 +406,7 @@ struct RangeFilterBar: View {
 
     private var searchField: some View {
         let shape = RoundedRectangle(cornerRadius: ScopeMetrics.innerCornerRadius, style: .continuous)
+        let useOpaque = reduceTransparency || theme.isHighContrast
         return HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
                 .font(.callout)
@@ -436,11 +449,11 @@ struct RangeFilterBar: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .background(Color(nsColor: .textBackgroundColor), in: shape)
+        .background(useOpaque ? Color(nsColor: .textBackgroundColor) : ScopePalette.searchFieldFill, in: shape)
         .overlay(
             shape.strokeBorder(
-                searchFocused ? ScopePalette.accent.opacity(0.6) : ScopePalette.cardBorder,
-                lineWidth: searchFocused ? 1.25 : 1
+                searchFocused ? ScopePalette.accent.opacity(0.75) : theme.cardBorder,
+                lineWidth: searchFocused ? 1.5 : (theme.isHighContrast ? 1.5 : 1)
             )
         )
         .animation(reduceMotion ? ScopeMotion.reducedFade : ScopeMotion.easeOut(duration: 0.15), value: searchFocused)

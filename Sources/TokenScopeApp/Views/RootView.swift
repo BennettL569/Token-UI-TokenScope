@@ -5,6 +5,7 @@ struct RootView: View {
     @EnvironmentObject private var store: UsageStore
     @Environment(\.appLanguage) private var lang
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var selection: Section = .dashboard
     @State private var sectionSelectCounts: [Section: Int] = [:]
     @State private var refreshCompletionPulse = 0
@@ -64,24 +65,23 @@ struct RootView: View {
             .listStyle(.sidebar)
             .navigationSplitViewColumnWidth(min: 196, ideal: 216, max: 260)
         } detail: {
-            ZStack(alignment: .topLeading) {
-                PageBackdropWash()
-
-                selectedView
-                    .id(selection)
-                    .transition(
-                        reduceMotion
-                            ? .opacity
-                            : .asymmetric(
-                                insertion: .opacity.combined(with: .offset(y: 6)),
-                                removal: .opacity
-                            )
-                    )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            }
-            .animation(reduceMotion ? ScopeMotion.reducedFade : ScopeMotion.pageSwitch, value: selection)
-            .background(ScopePalette.canvasBackground.ignoresSafeArea())
-            .toolbar {
+            selectedView
+                .id(selection)
+                .transition(
+                    reduceMotion
+                        ? .opacity
+                        : .asymmetric(
+                            insertion: .opacity.combined(with: .offset(y: 6)),
+                            removal: .opacity
+                        )
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .animation(reduceMotion ? ScopeMotion.reducedFade : ScopeMotion.pageSwitch, value: selection)
+                .background {
+                    PageBackdropWash()
+                        .scopeBackgroundExtension(reduceTransparency: reduceTransparency)
+                }
+                .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
                     toolbarProgressView
 

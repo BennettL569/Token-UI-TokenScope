@@ -30,8 +30,7 @@ struct ToolDistributionView: View {
                         } actions: {
                             if let onClearFilter {
                                 Button(lang.select("Clear filter", "清除筛选")) { onClearFilter() }
-                                    .buttonStyle(.borderedProminent)
-                                    .tint(ScopePalette.accent)
+                                    .scopePrimaryButtonStyle()
                             }
                         }
                         .frame(maxWidth: .infinity, minHeight: 220)
@@ -74,7 +73,7 @@ struct ToolDistributionView: View {
                     .accessibilityHidden(true)
                 Text(tool.rawValue)
                     .font(.callout)
-                    .foregroundStyle(isActive ? .primary : .secondary)
+                    .foregroundStyle(isActive ? .primary : ScopePalette.secondaryText)
                     .lineLimit(1)
             }
             .frame(width: 122, alignment: .leading)
@@ -88,14 +87,14 @@ struct ToolDistributionView: View {
             VStack(alignment: .trailing, spacing: 1) {
                 Text(ScopeFormat.tokens(value))
                     .font(.callout.weight(isActive ? .medium : .regular).monospacedDigit())
-                    .foregroundStyle(isActive ? .primary : .secondary)
+                    .foregroundStyle(isActive ? .primary : ScopePalette.secondaryText)
                     .numericRoll(value: Double(value), reduceMotion: reduceMotion)
                 Text(lang.select(
                     "Cache \(cachePercent) · \(ScopeFormat.tokens(requests)) req",
                     "缓存 \(cachePercent) · \(ScopeFormat.tokens(requests)) 次"
                 ))
                 .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
+                .foregroundStyle(ScopePalette.secondaryText)
             }
             .frame(width: 118, alignment: .trailing)
         }
@@ -123,55 +122,55 @@ struct RecentUsageView: View {
                     )
                     .frame(maxWidth: .infinity, minHeight: 240)
                 } else {
-                    Table(records) {
-                        TableColumn(lang.select("Time", "时间")) { record in
-                            Text(TimeFormatting.short(record.timestamp))
-                                .monospacedDigit()
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
+                    // At most six rows, so a grid that fits the card: every column, cost included,
+                    // stays in view. A Table here scrolled sideways, and with scroll bars shown it
+                    // drew an opaque scroller track across the glass.
+                    Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 8) {
+                        GridRow {
+                            Text(lang.select("Time", "时间"))
+                            Text(lang.select("Tool", "工具"))
+                            Text(lang.select("Model", "模型"))
+                            Text("Tokens")
+                                .gridColumnAlignment(.trailing)
+                            Text(lang.select("Cost", "费用"))
+                                .gridColumnAlignment(.trailing)
                         }
-                        .width(min: 78, ideal: 86)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(ScopePalette.secondaryText)
 
-                        TableColumn(lang.select("Tool", "工具")) { record in
-                            HStack(spacing: 6) {
-                                Circle()
-                                    .fill(record.source.displayColor)
-                                    .frame(width: 7, height: 7)
-                                    .accessibilityHidden(true)
-                                Text(record.source.rawValue)
-                                    .lineLimit(1)
+                        ForEach(records) { record in
+                            Divider()
+                                .gridCellUnsizedAxes(.horizontal)
+                            GridRow {
+                                Text(TimeFormatting.short(record.timestamp))
+                                    .monospacedDigit()
+                                    .foregroundStyle(ScopePalette.secondaryText)
+                                HStack(spacing: 6) {
+                                    Circle()
+                                        .fill(record.source.displayColor)
+                                        .frame(width: 7, height: 7)
+                                        .accessibilityHidden(true)
+                                    Text(record.source.rawValue)
+                                }
+                                Text(ModelName.display(record.model))
+                                    .truncationMode(.middle)
+                                    .help(record.model)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .layoutPriority(-1)
+                                Text(ScopeFormat.tokens(record.totalTokens))
+                                    .monospacedDigit()
+                                Text(DecimalFormatting.currency(record.estimatedCost))
+                                    .monospacedDigit()
                             }
+                            .lineLimit(1)
                         }
-                        .width(min: 84, ideal: 100)
-
-                        TableColumn(lang.select("Model", "模型")) { record in
-                            Text(ModelName.display(record.model))
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                                .help(record.model)
-                        }
-                        .width(min: 92, ideal: 128)
-
-                        TableColumn("Tokens") { record in
-                            Text(ScopeFormat.tokens(record.totalTokens))
-                                .monospacedDigit()
-                                .frame(maxWidth: .infinity, alignment: .trailing)
-                        }
-                        .width(min: 62, ideal: 76)
-                        .alignment(.trailing)
-
-                        TableColumn(lang.select("Cost", "费用")) { record in
-                            Text(DecimalFormatting.currency(record.estimatedCost))
-                                .monospacedDigit()
-                                .frame(maxWidth: .infinity, alignment: .trailing)
-                        }
-                        .width(min: 62, ideal: 74)
-                        .alignment(.trailing)
                     }
-                    .tableStyle(.inset(alternatesRowBackgrounds: true))
-                    .frame(minHeight: 330)
+                    .padding(.horizontal, ScopeMetrics.cardPadding)
+                    .padding(.vertical, 12)
                 }
             }
+            // Fills the row's height, so it lines up with the tool distribution card beside it.
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
     }
 }
@@ -202,115 +201,128 @@ struct UsageDetailView: View {
             ) {
                 Text(rowCountSummary(total: totalCount, shown: displayedRecords.count, isCapped: isCapped))
                     .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ScopePalette.secondaryText)
                     .numericRoll(value: Double(totalCount), reduceMotion: reduceMotion)
             }
 
-            RangeFilterBar()
+            ScopeGlassContainer(spacing: 12) {
+                VStack(alignment: .leading, spacing: ScopeMetrics.sectionSpacing) {
+                    RangeFilterBar()
 
-            ScopeCard(padding: 0) {
-                Table(displayedRecords, selection: $selected) {
-                    // A table takes at most ten columns at one level, hence the groups.
-                    Group {
-                        TableColumn(lang.select("Time", "时间")) { (record: UsageRecord) in
-                            Text(TimeFormatting.full(record.timestamp))
-                                .monospacedDigit()
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                        .width(min: 136, ideal: 146)
+                    ScopeCard(padding: 0) {
+                        Table(displayedRecords, selection: $selected) {
+                            // A table takes at most ten columns at one level, hence the groups.
+                            Group {
+                                TableColumn(lang.select("Time", "时间")) { (record: UsageRecord) in
+                                    Text(TimeFormatting.full(record.timestamp))
+                                        .monospacedDigit()
+                                        .foregroundStyle(ScopePalette.secondaryText)
+                                        .lineLimit(1)
+                                }
+                                .width(min: 136, ideal: 146)
 
-                        TableColumn(lang.select("Tool", "工具")) { (record: UsageRecord) in
-                            Text(record.source.rawValue)
-                                .lineLimit(1)
-                        }
-                        .width(min: 88, ideal: 104)
+                                TableColumn(lang.select("Tool", "工具")) { (record: UsageRecord) in
+                                    HStack(spacing: 6) {
+                                        Circle()
+                                            .fill(record.source.displayColor)
+                                            .frame(width: 7, height: 7)
+                                            .accessibilityHidden(true)
+                                        Text(record.source.rawValue)
+                                            .lineLimit(1)
+                                    }
+                                }
+                                .width(min: 96, ideal: 112)
 
-                        TableColumn(lang.select("Account", "账号")) { (record: UsageRecord) in
-                            Text(record.accountId)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                        }
-                        .width(min: 80, ideal: 112)
+                                TableColumn(lang.select("Account", "账号")) { (record: UsageRecord) in
+                                    Text(record.accountId)
+                                        .foregroundStyle(ScopePalette.secondaryText)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                }
+                                .width(min: 80, ideal: 112)
 
-                        TableColumn("API Key") { (record: UsageRecord) in
-                            Text(record.apiKeyHash)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                        }
-                        .width(min: 76, ideal: 100)
+                                TableColumn("API Key") { (record: UsageRecord) in
+                                    Text(record.apiKeyHash)
+                                        .foregroundStyle(ScopePalette.secondaryText)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                }
+                                .width(min: 76, ideal: 100)
 
-                        TableColumn(lang.select("Model", "模型")) { (record: UsageRecord) in
-                            Text(ModelName.display(record.model))
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                                .help(record.model)
-                        }
-                        .width(min: 112, ideal: 148)
-                    }
-                    Group {
-                        TableColumn(lang.select("Input", "输入")) { (record: UsageRecord) in
-                            Text(ScopeFormat.tokens(record.inputTokens))
-                                .monospacedDigit()
-                                .frame(maxWidth: .infinity, alignment: .trailing)
-                        }
-                        .width(min: 64, ideal: 76)
-                        .alignment(.trailing)
+                                TableColumn(lang.select("Model", "模型")) { (record: UsageRecord) in
+                                    Text(ModelName.display(record.model))
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                        .help(record.model)
+                                }
+                                .width(min: 112, ideal: 148)
+                            }
+                            Group {
+                                TableColumn(lang.select("Input", "输入")) { (record: UsageRecord) in
+                                    Text(ScopeFormat.tokens(record.inputTokens))
+                                        .monospacedDigit()
+                                        .frame(maxWidth: .infinity, alignment: .trailing)
+                                }
+                                .width(min: 64, ideal: 76)
+                                .alignment(.trailing)
 
-                        TableColumn(lang.select("Output", "输出")) { (record: UsageRecord) in
-                            Text(ScopeFormat.tokens(record.outputTokens))
-                                .monospacedDigit()
-                                .frame(maxWidth: .infinity, alignment: .trailing)
-                        }
-                        .width(min: 64, ideal: 76)
-                        .alignment(.trailing)
+                                TableColumn(lang.select("Output", "输出")) { (record: UsageRecord) in
+                                    Text(ScopeFormat.tokens(record.outputTokens))
+                                        .monospacedDigit()
+                                        .frame(maxWidth: .infinity, alignment: .trailing)
+                                }
+                                .width(min: 64, ideal: 76)
+                                .alignment(.trailing)
 
-                        TableColumn(lang.select("Cache Read", "缓存读取")) { (record: UsageRecord) in
-                            Text(ScopeFormat.tokens(record.cacheReadTokens))
-                                .monospacedDigit()
-                                .foregroundStyle(record.cacheReadTokens > 0 ? .primary : .secondary)
-                                .frame(maxWidth: .infinity, alignment: .trailing)
-                        }
-                        .width(min: 74, ideal: 86)
-                        .alignment(.trailing)
+                                TableColumn(lang.select("Cache Read", "缓存读取")) { (record: UsageRecord) in
+                                    Text(ScopeFormat.tokens(record.cacheReadTokens))
+                                        .monospacedDigit()
+                                        .foregroundStyle(record.cacheReadTokens > 0 ? .primary : ScopePalette.secondaryText)
+                                        .frame(maxWidth: .infinity, alignment: .trailing)
+                                }
+                                .width(min: 74, ideal: 86)
+                                .alignment(.trailing)
 
-                        TableColumn(lang.select("Cache Create", "缓存创建")) { (record: UsageRecord) in
-                            if record.showsCacheCreation {
-                                Text(ScopeFormat.tokens(record.cacheCreationTokens))
-                                    .monospacedDigit()
-                                    .foregroundStyle(record.cacheCreationTokens > 0 ? .primary : .secondary)
-                                    .frame(maxWidth: .infinity, alignment: .trailing)
-                            } else {
-                                Text(verbatim: "N/A")
-                                    .monospacedDigit()
-                                    .foregroundStyle(.secondary)
-                                    .frame(maxWidth: .infinity, alignment: .trailing)
+                                TableColumn(lang.select("Cache Create", "缓存创建")) { (record: UsageRecord) in
+                                    if record.showsCacheCreation {
+                                        Text(ScopeFormat.tokens(record.cacheCreationTokens))
+                                            .monospacedDigit()
+                                            .foregroundStyle(record.cacheCreationTokens > 0 ? .primary : ScopePalette.secondaryText)
+                                            .frame(maxWidth: .infinity, alignment: .trailing)
+                                    } else {
+                                        Text(verbatim: "N/A")
+                                            .monospacedDigit()
+                                            .foregroundStyle(ScopePalette.secondaryText)
+                                            .frame(maxWidth: .infinity, alignment: .trailing)
+                                    }
+                                }
+                                .width(min: 78, ideal: 88)
+                                .alignment(.trailing)
+
+                                TableColumn(lang.select("Total", "总量")) { (record: UsageRecord) in
+                                    Text(ScopeFormat.tokens(record.totalTokens))
+                                        .monospacedDigit()
+                                        .frame(maxWidth: .infinity, alignment: .trailing)
+                                }
+                                .width(min: 72, ideal: 86)
+                                .alignment(.trailing)
+
+                                TableColumn(lang.select("Cost", "费用")) { (record: UsageRecord) in
+                                    Text(DecimalFormatting.currency(record.estimatedCost))
+                                        .monospacedDigit()
+                                        .frame(maxWidth: .infinity, alignment: .trailing)
+                                }
+                                .width(min: 72, ideal: 82)
+                                .alignment(.trailing)
                             }
                         }
-                        .width(min: 78, ideal: 88)
-                        .alignment(.trailing)
-
-                        TableColumn(lang.select("Total", "总量")) { (record: UsageRecord) in
-                            Text(ScopeFormat.tokens(record.totalTokens))
-                                .monospacedDigit()
-                                .frame(maxWidth: .infinity, alignment: .trailing)
-                        }
-                        .width(min: 72, ideal: 86)
-                        .alignment(.trailing)
-
-                        TableColumn(lang.select("Cost", "费用")) { (record: UsageRecord) in
-                            Text(DecimalFormatting.currency(record.estimatedCost))
-                                .monospacedDigit()
-                                .frame(maxWidth: .infinity, alignment: .trailing)
-                        }
-                        .width(min: 72, ideal: 82)
-                        .alignment(.trailing)
+                        // A scrolling table keeps the solid system background: with scroll bars shown (System
+                        // Settings › Show scroll bars › Always), the table draws an opaque header corner and
+                        // scroller track that would sit on the glass as patches.
+                        .tableStyle(.inset(alternatesRowBackgrounds: true))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                 }
-                .tableStyle(.inset(alternatesRowBackgrounds: true))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .padding(.horizontal, ScopeMetrics.pageHorizontalPadding)

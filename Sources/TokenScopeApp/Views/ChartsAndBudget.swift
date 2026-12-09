@@ -156,6 +156,10 @@ struct TrendChartView: View {
                         TokenSeries.output.rawValue: ScopePalette.chartOutput
                     ])
                     .chartYScale(domain: 0...yDomainMax)
+                    // Fixed bar order. A categorical axis otherwise orders values by first appearance,
+                    // and the hover rule is declared before the bars: hovering moved that bar to the
+                    // left edge, under the pointer came another bar, and the chart reshuffled endlessly.
+                    .chartXScale(domain: bars.map(\.key))
                     .chartLegend(.hidden)
                     .chartYAxis {
                         AxisMarks(position: .trailing, values: .automatic(desiredCount: 4)) { value in

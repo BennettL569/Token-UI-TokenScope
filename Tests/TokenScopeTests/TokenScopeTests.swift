@@ -2094,6 +2094,18 @@ struct TokenScopeTests {
         #expect(ModelName.display("gpt-5.5") == "gpt-5.5")
         #expect(ModelName.display("deepseek-v4.1-flash-1017") == "deepseek-v4.1-flash-1017")
         #expect(ModelName.display("") == "")
+        // The Kimi desktop app's aliases: `d` is the version's dot, `-agent` the mode.
+        #expect(ModelName.display("k3d1-agent") == "k3.1")
+        #expect(ModelName.display("k2d8-preview") == "k2.8-preview")
+        #expect(ModelName.display("k3-agent") == "k3")
+        #expect(ModelName.display("kimi-code/k3d1-agent") == "k3.1")
+        #expect(ModelName.display("k4d2-agent") == "k4.2")
+        #expect(ModelName.display("k3d5-preview-agent") == "k3.5-preview")
+        #expect(ModelName.display("kimi-k3d1") == "kimi-k3.1")
+        #expect(ModelName.display("k10d0") == "k10.0")
+        for kept in ["k3", "k3-256k", "k3.1-pro", "kimi-for-coding", "kimi-k2-instruct", "k8s-model", "kd1", "k3d"] {
+            #expect(ModelName.display(kept) == kept)
+        }
         let now = Date()
         func record(_ tool: ToolKind, _ model: String) -> UsageRecord {
             UsageRecord(source: tool, accountId: "a", apiKeyHash: "k", model: model, timestamp: now, inputTokens: 10, outputTokens: 0, cacheTokens: 0, rawSource: "r-\(tool.rawValue)-\(model)")

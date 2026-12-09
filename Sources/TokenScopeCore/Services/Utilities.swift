@@ -65,9 +65,10 @@ public enum TimeFormatting {
 
 /// How a model is named on screen. Tools spell one model differently: gateways put the provider in
 /// front (`moonshotai/kimi-k2.6`), Qoder shows product names (`Kimi-K2.7-Code`), and Claude's ids use
-/// dashes where gateways use dots (`anthropic/claude-opus-4.7` is `claude-opus-4-7`). The display
-/// name drops the provider path, lowercases, and gives Claude models their Anthropic id without a
-/// snapshot date, so one model reads — and groups — the same in every tool.
+/// dashes where gateways use dots (`anthropic/claude-opus-4.7` is `claude-opus-4-7`), and the Kimi
+/// desktop app logs internal aliases (`k3d1-agent` is K3.1). The display name drops the provider
+/// path, lowercases, gives Claude models their Anthropic id without a snapshot date and decodes Kimi
+/// aliases, so one model reads — and groups — the same in every tool.
 ///
 /// Records keep the name their log carries: dedupe keys and pricing rows are matched on it.
 public enum ModelName {
@@ -77,8 +78,39 @@ public enum ModelName {
             name = String(name[name.index(after: slash)...])
         }
         name = name.lowercased()
-        if name.hasPrefix("claude-") { name = claudeId(name) }
+        if name.hasPrefix("claude-") {
+            name = claudeId(name)
+        } else if let kimi = kimiAlias(name) {
+            name = kimi
+        }
         return name.isEmpty ? raw : name
+    }
+
+    /// The Kimi desktop app logs its models' internal aliases: a dot in the version is written `d`
+    /// and the agent variant ends in `-agent` (its own model list shows `k3d1-agent` as "K3.1 Pro",
+    /// `k2d8-preview` as "K2.8 Preview" and `k3-agent` as "K3"). Decodes the version and drops the
+    /// mode, for any version: `k3d1-agent` → `k3.1`, `k2d8-preview` → `k2.8-preview`, `k3-agent` →
+    /// `k3`, `k4d2-agent` → `k4.2`. Nil for every other name (`k3`, `k3-256k`, `kimi-k2.6`, …).
+    private static func kimiAlias(_ name: String) -> String? {
+        var segments = name.split(separator: "-", omittingEmptySubsequences: false).map(String.init)
+        let index = segments.first == "kimi" ? 1 : 0
+        guard index < segments.count, let version = kimiVersion(segments[index]) else { return nil }
+        let hasAgentMode = segments.dropFirst(index + 1).contains("agent")
+        guard version != segments[index] || hasAgentMode else { return nil }
+        segments[index] = version
+        return segments.enumerated()
+            .filter { $0.offset <= index || $0.element != "agent" }
+            .map(\.element)
+            .joined(separator: "-")
+    }
+
+    /// `k3d1` → `k3.1`, `k3` → `k3`; nil unless the segment is `k`, digits, then any number of
+    /// `d` + digits.
+    private static func kimiVersion(_ segment: String) -> String? {
+        guard segment.first == "k" else { return nil }
+        let parts = segment.dropFirst().split(separator: "d", omittingEmptySubsequences: false)
+        let isVersion = parts.allSatisfy { part in !part.isEmpty && part.allSatisfy { $0 >= "0" && $0 <= "9" } }
+        return isVersion ? "k" + parts.joined(separator: ".") : nil
     }
 
     /// `claude-opus-4.7` → `claude-opus-4-7`; `claude-haiku-4-5-20251001` → `claude-haiku-4-5`.

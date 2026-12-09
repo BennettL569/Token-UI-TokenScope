@@ -2402,6 +2402,9 @@ struct TokenScopeCoreTestsRunner {
         try expect(display("claude-haiku-4-5-20251001") == "claude-haiku-4-5", "a Claude snapshot date is dropped")
         try expect(display("Kimi-K2.7-Code") == "kimi-k2.7-code" && display("DeepSeek-V4-Pro") == "deepseek-v4-pro", "product names read like API ids")
         try expect(display("gpt-5.5") == "gpt-5.5" && display("deepseek-v4.1-flash-1017") == "deepseek-v4.1-flash-1017" && display("") == "", "other names are kept")
+        try expect(display("k3d1-agent") == "k3.1" && display("k2d8-preview") == "k2.8-preview" && display("k3-agent") == "k3", "Kimi desktop aliases read as the model's version")
+        try expect(display("kimi-code/k3d1-agent") == "k3.1" && display("k4d2-agent") == "k4.2" && display("k3d5-preview-agent") == "k3.5-preview" && display("kimi-k3d1") == "kimi-k3.1" && display("k10d0") == "k10.0", "the Kimi alias scheme is decoded for any version")
+        try expect(display("k3") == "k3" && display("k3-256k") == "k3-256k" && display("k3.1-pro") == "k3.1-pro" && display("kimi-for-coding") == "kimi-for-coding" && display("kimi-k2-instruct") == "kimi-k2-instruct" && display("k8s-model") == "k8s-model" && display("kd1") == "kd1" && display("k3d") == "k3d", "other names starting with k are kept")
         let now = Date()
         func record(_ tool: ToolKind, _ model: String) -> UsageRecord {
             UsageRecord(source: tool, accountId: "a", apiKeyHash: "k", model: model, timestamp: now, inputTokens: 10, outputTokens: 0, cacheTokens: 0, rawSource: "r-\(tool.rawValue)-\(model)")

@@ -180,8 +180,9 @@ func (d *Desktop) DisconnectWebDAV() error {
 	return err
 }
 func (d *Desktop) WebDAVInterval(minutes int) error {
+	// Keep in step with the "同步频率" menu in desktop/ui/webdav.js.
 	switch minutes {
-	case 0, 5, 10, 30, 60:
+	case 0, 5, 10, 30, 60, 180, 300, 720, 1440:
 	default:
 		return errors.New("Invalid WebDAV interval")
 	}

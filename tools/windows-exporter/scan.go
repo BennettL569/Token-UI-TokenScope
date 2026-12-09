@@ -30,6 +30,8 @@ const (
 	kindOpenClaw
 	kindZCode
 	kindHermes
+	kindKimiCode    // a Kimi Code home (`KIMI_CODE_HOME` or ~/.kimi-code, or the Kimi desktop app's), a sessions / session folder, or one wire.jsonl
+	kindMiniMaxCode // MiniMax Code's ~/.minimax folder, its v2/sqlite folder, or runtime-state.sqlite
 )
 
 // Location is one place usage is read from.
@@ -49,9 +51,10 @@ type LocationResult struct {
 }
 
 type options struct {
-	account string
-	prices  []Price
-	readLog func(string, func([]byte)) error
+	account    string
+	prices     []Price
+	readLog    func(string, func([]byte)) error
+	miniMaxIDs map[string]string
 }
 
 // defaultLocations lists where each tool keeps its usage on this OS. Missing ones are reported as
@@ -94,6 +97,16 @@ func defaultLocations() []Location {
 	gemini := filepath.Join(home, ".gemini")
 	for _, path := range []string{filepath.Join(gemini, "antigravity"), filepath.Join(gemini, "antigravity-cli"), gemini} {
 		locations = append(locations, Location{"Antigravity", kindAntigravity, path})
+	}
+
+	// Only scan the sessions tree of a discovered home. A fresh install can already have
+	// plugins and bundled example logs before it has written its first session.
+	for _, dir := range kimiCodeHomes(home) {
+		locations = append(locations, Location{"Kimi Code", kindKimiCode, filepath.Join(dir, "sessions")})
+	}
+
+	for _, dir := range miniMaxHomes(home) {
+		locations = append(locations, Location{"MiniMax Code", kindMiniMaxCode, dir})
 	}
 	return dedupeLocations(locations)
 }
@@ -158,6 +171,10 @@ func collect(locations []Location, opts options) ([]Record, []LocationResult) {
 	byKey := map[string]Record{}
 	owner := map[string]int{}
 	readFiles := map[string]bool{}
+	legacyIDs := opts.miniMaxIDs
+	if legacyIDs == nil {
+		legacyIDs = map[string]string{}
+	}
 	results := make([]LocationResult, len(locations))
 	for i, location := range locations {
 		results[i].Location = location
@@ -167,7 +184,7 @@ func collect(locations []Location, opts options) ([]Record, []LocationResult) {
 		}
 		var err error
 		switch location.Kind {
-		case kindClaude, kindCowork, kindOpenClaw, kindZCode:
+		case kindClaude, kindCowork, kindOpenClaw, kindZCode, kindKimiCode:
 			account := opts.account
 			parse := parseClaudeLine
 			switch location.Kind {
@@ -175,6 +192,8 @@ func collect(locations []Location, opts options) ([]Record, []LocationResult) {
 				parse = parseOpenClawLine
 			case kindZCode:
 				parse = parseZCodeLine
+			case kindKimiCode:
+				parse = parseKimiLine
 			}
 			if location.Kind == kindCowork {
 				account += " · Cowork"
@@ -231,6 +250,16 @@ func collect(locations []Location, opts options) ([]Record, []LocationResult) {
 					err = errors.Join(err, readAntigravity(db, opts, add))
 				}
 			}
+		case kindMiniMaxCode:
+			results[i].Files, results[i].Found, err = scanMiniMax(location.Path, opts, readFiles, readLog, legacyIDs, func(r Record) {
+				if id := legacyIDs[*r.RequestID]; id != "" {
+					// A previously visited log can contain the projection of this legacy row.
+					delete(byKey, r.DedupeKey)
+					delete(owner, r.DedupeKey)
+					r = miniMaxWithID(r, id)
+				}
+				add(r)
+			})
 		}
 		results[i].Err = err
 	}
@@ -257,6 +286,8 @@ func collect(locations []Location, opts options) ([]Record, []LocationResult) {
 //     repeats the same messages.
 //   - Codex: `sessions/**/*.jsonl` plus `archived_sessions/*.jsonl`, and the `.jsonl.zst` Codex
 //     (0.173+) turns a session into once it goes cold.
+//   - Kimi Code: every `wire.jsonl` under the home's `sessions/` (the main agent's and its
+//     subagents'); see kimiWireLogs.
 func jsonlFiles(location Location, readFiles map[string]bool) ([]string, bool, error) {
 	var files []string
 	var walkErr error
@@ -306,6 +337,8 @@ func jsonlFiles(location Location, readFiles map[string]bool) ([]string, bool, e
 	case kindCodex:
 		walk(filepath.Join(location.Path, "sessions"), true, func(string) bool { return true })
 		walk(filepath.Join(location.Path, "archived_sessions"), false, func(string) bool { return true })
+	case kindKimiCode:
+		files, found, walkErr = kimiWireLogs(location.Path)
 	}
 	sort.Strings(files)
 	unique := files[:0]

@@ -1,7 +1,7 @@
 //go:build !desktop
 
 // Command TokenScopeExport collects AI coding-tool token usage on this computer (Claude Code,
-// Claude Desktop's Cowork, Codex, OpenCode, Antigravity) into one TokenScope backup file that the TokenScope Mac
+// Claude Desktop's Cowork, Codex, OpenCode, Antigravity, Kimi Code, MiniMax Code) into one TokenScope backup file that the TokenScope Mac
 // app imports from Export / Import → Import backup….
 package main
 
@@ -22,7 +22,7 @@ func (m *multiFlag) String() string     { return strings.Join(*m, ", ") }
 func (m *multiFlag) Set(v string) error { *m = append(*m, v); return nil }
 
 func main() {
-	var claudeDirs, codexDirs, openCodeDBs, antigravityDirs multiFlag
+	var claudeDirs, codexDirs, openCodeDBs, antigravityDirs, kimiDirs, miniMaxDirs multiFlag
 	out := flag.String("out", "", "output file or folder (default: next to this program)")
 	label := flag.String("label", "", `account label stored on every record (default "Windows · <computer name>")`)
 	pricingPath := flag.String("pricing", "", "pricing table: pricing.json or a TokenScope full backup (default: pricing.json next to this program)")
@@ -30,11 +30,13 @@ func main() {
 	flag.Var(&codexDirs, "codex", "extra Codex home folder to read (repeatable)")
 	flag.Var(&openCodeDBs, "opencode", "extra OpenCode opencode.db to read (repeatable)")
 	flag.Var(&antigravityDirs, "antigravity", "extra Antigravity folder to read: a .gemini folder, an app-data or conversations folder, or one conversation .db (repeatable)")
-	noDefaults := flag.Bool("no-defaults", false, "read only the folders given with -claude / -codex / -opencode / -antigravity")
+	flag.Var(&kimiDirs, "kimi", "extra Kimi Code folder to read: a .kimi-code home, a sessions or session folder, or one wire.jsonl (repeatable)")
+	flag.Var(&miniMaxDirs, "minimax", "extra MiniMax Code folder to read: a .minimax folder, its v2\\sqlite folder, or runtime-state.sqlite (repeatable)")
+	noDefaults := flag.Bool("no-defaults", false, "read only the folders given with -claude / -codex / -opencode / -antigravity / -kimi / -minimax")
 	noPause := flag.Bool("no-pause", false, "exit without waiting for Enter")
 	flag.Parse()
 
-	code := run(*out, *label, *pricingPath, claudeDirs, codexDirs, openCodeDBs, antigravityDirs, *noDefaults, !*noPause)
+	code := run(*out, *label, *pricingPath, claudeDirs, codexDirs, openCodeDBs, antigravityDirs, kimiDirs, miniMaxDirs, *noDefaults, !*noPause)
 	if !*noPause {
 		fmt.Print("\n按回车键退出…")
 		bufio.NewReader(os.Stdin).ReadString('\n')
@@ -42,7 +44,7 @@ func main() {
 	os.Exit(code)
 }
 
-func run(out, label, pricingPath string, claudeDirs, codexDirs, openCodeDBs, antigravityDirs []string, noDefaults, interactive bool) int {
+func run(out, label, pricingPath string, claudeDirs, codexDirs, openCodeDBs, antigravityDirs, kimiDirs, miniMaxDirs []string, noDefaults, interactive bool) int {
 	fmt.Printf("TokenScope 用量导出工具 %s\n\n", version)
 	host, _ := os.Hostname()
 	if label == "" {
@@ -68,6 +70,12 @@ func run(out, label, pricingPath string, claudeDirs, codexDirs, openCodeDBs, ant
 	}
 	for _, dir := range antigravityDirs {
 		locations = append(locations, Location{"Antigravity", kindAntigravity, dir})
+	}
+	for _, dir := range kimiDirs {
+		locations = append(locations, Location{"Kimi Code", kindKimiCode, dir})
+	}
+	for _, dir := range miniMaxDirs {
+		locations = append(locations, Location{"MiniMax Code", kindMiniMaxCode, dir})
 	}
 	locations = dedupeLocations(locations)
 

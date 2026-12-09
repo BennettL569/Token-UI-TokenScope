@@ -41,16 +41,17 @@ type Desktop struct {
 }
 
 type DesktopState struct {
-	Settings   Settings
-	Scan       ScanReport
-	Extra      []Location
-	Version    string
-	WebDAV     WebDAVSettings
-	SyncStatus WebDAVStatus
+	Settings    Settings
+	Scan        ScanReport
+	Extra       []Location
+	SourceTypes []SourceType
+	Version     string
+	WebDAV      WebDAVSettings
+	SyncStatus  WebDAVStatus
 }
 
 func (d *Desktop) State() (DesktopState, error) {
-	out := DesktopState{Version: desktopVersion, Extra: []Location{}}
+	out := DesktopState{Version: desktopVersion, Extra: []Location{}, SourceTypes: desktopSourceTypes}
 	s, err := settings(d.db)
 	if err != nil {
 		return out, err
@@ -108,18 +109,17 @@ func (d *Desktop) SaveSettings(s Settings) error {
 	return saveMeta(d.db, "settings", s)
 }
 
-var kindNames = []string{"Claude Code", "Claude Desktop Cowork", "Codex", "OpenCode", "Antigravity", "OpenClaw", "ZCode", "Hermes"}
-
 func (d *Desktop) AddSource(kind int) (bool, error) {
-	if kind < 0 || kind >= len(kindNames) {
+	if kind < 0 || kind >= len(desktopSourceTypes) {
 		return false, errors.New("Invalid source")
 	}
+	name := desktopSourceTypes[kind].Name
 	var path string
 	var err error
 	if locationKind(kind) == kindOpenCode || locationKind(kind) == kindHermes {
-		path, err = runtime.OpenFileDialog(d.ctx, runtime.OpenDialogOptions{Title: kindNames[kind], Filters: []runtime.FileFilter{{DisplayName: "SQLite", Pattern: "*.db"}}})
+		path, err = runtime.OpenFileDialog(d.ctx, runtime.OpenDialogOptions{Title: name, Filters: []runtime.FileFilter{{DisplayName: "SQLite", Pattern: "*.db"}}})
 	} else {
-		path, err = runtime.OpenDirectoryDialog(d.ctx, runtime.OpenDialogOptions{Title: kindNames[kind]})
+		path, err = runtime.OpenDirectoryDialog(d.ctx, runtime.OpenDialogOptions{Title: name})
 	}
 	if err != nil || path == "" {
 		return false, err
@@ -130,7 +130,7 @@ func (d *Desktop) AddSource(kind int) (bool, error) {
 	if err = readMeta(d.db, "locations", &extra); err != nil {
 		return false, err
 	}
-	extra = dedupeLocations(append(extra, Location{kindNames[kind], locationKind(kind), path}))
+	extra = dedupeLocations(append(extra, Location{name, locationKind(kind), path}))
 	return true, saveMeta(d.db, "locations", extra)
 }
 

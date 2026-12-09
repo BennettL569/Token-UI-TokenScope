@@ -84,6 +84,15 @@ var defaultPrices = []Price{
 	{"Qoder", "DeepSeek-V4-Pro", 1.32, 3.96, 0.044},
 	{"Hermes", "mimo-v2.5-pro", 0.435, 0.87, 0.0036},
 	{"Hermes", "moonshotai/kimi-k2.6", 0.95, 4, 0.16},
+	// Kimi Code and MiniMax Code are read by the Windows programs only; their rows are the
+	// providers' list prices (USD per million tokens) and have no Mac counterpart yet.
+	{"KimiCode", "kimi-k2.7-code", 0.95, 4, 0.19},
+	{"KimiCode", "kimi-k2.7-code-highspeed", 1.9, 8, 0.38},
+	{"MiniMaxCode", "minimax/MiniMax-M3", 0.3, 1.2, 0.06},
+	{"MiniMaxCode", "minimax/MiniMax-M4", 0.8, 3.1, 0.05},
+	{"MiniMaxCode", "minimax/MiniMax-M3.1-Flash", 0.15, 0.6, 0.015},
+	{"MiniMaxCode", "minimax/MiniMax-M2.7", 0.3, 1.2, 0.06},
+	{"MiniMaxCode", "minimax/MiniMax-M2.5", 0.3, 1.2, 0.03},
 }
 
 // estimateCost ports `PricingEngine.estimate`: the row for this tool and model, else the first row

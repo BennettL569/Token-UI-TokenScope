@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -668,5 +669,185 @@ func TestAntigravityDesktopAndCLI(t *testing.T) {
 	}
 	if results[0].Files != 1 || results[1].Files != 1 || results[2].Files != 0 || !results[2].Found {
 		t.Errorf("each conversation is read once: %+v", results)
+	}
+}
+
+// MARK: - Kimi Code and MiniMax Code
+//
+// Each tool's desktop app and CLI are read as one tool. The fixtures follow the runtimes' own
+// formats: Kimi Code's `usage.record` wire lines and MiniMax Code's pi-history message rows.
+
+func kimiUsageLine(agent string, millis int64, input, output, cacheRead, cacheWrite int) string {
+	return `{"type":"usage.record","agentId":"` + agent + `","model":"kimi-k2.7-code","usage":{"inputOther":` +
+		strconv.Itoa(input) + `,"output":` + strconv.Itoa(output) + `,"inputCacheRead":` + strconv.Itoa(cacheRead) +
+		`,"inputCacheCreation":` + strconv.Itoa(cacheWrite) + `},"usageScope":"turn","time":` + strconv.FormatInt(millis, 10) + `}`
+}
+
+func TestKimiCodeParser(t *testing.T) {
+	r, ok := parseKimiLine([]byte(kimiUsageLine("main", 1_796_750_002_000, 1200, 80, 9000, 0)), `C:\Users\me\.kimi-code\sessions\p\s\wire.jsonl`, "acct", defaultPrices)
+	if !ok {
+		t.Fatal("no record")
+	}
+	if r.Source != toolKimiCode || r.InputTokens != 1200 || r.OutputTokens != 80 || r.CacheTokens != 9000 || r.CacheCreationTokens != 0 || r.Model != "kimi-k2.7-code" {
+		t.Errorf("unexpected record: %+v", r)
+	}
+	if r.APIKeyHash != "local-kimi-code" || r.AccountID != "acct" || *r.RequestID != "main#1796750002000#kimi-k2.7-code#1200#80#9000" || r.DedupeKey != "KimiCode::request::main#1796750002000#kimi-k2.7-code#1200#80#9000" {
+		t.Errorf("unexpected identity: %+v", r)
+	}
+	if math.Abs(r.Timestamp-1_796_750_002) > 1e-6 {
+		t.Errorf("a JavaScript timestamp in milliseconds should become seconds, got %v", r.Timestamp)
+	}
+	if math.Abs(r.EstimatedCost-(1200*0.95/1e6+80*4/1e6+9000*0.19/1e6)) > 1e-12 {
+		t.Errorf("cost at the kimi-k2.7-code list price = %v", r.EstimatedCost)
+	}
+	if cache, _ := parseKimiLine([]byte(kimiUsageLine("explorer", 5, 300, 40, 0, 100)), "w", "acct", nil); cache.CacheTokens != 100 || cache.CacheCreationTokens != 100 {
+		t.Errorf("cache creation is both cache and cache creation: %+v", cache)
+	}
+	if unnamed, _ := parseKimiLine([]byte(`{"type":"usage.record","agentId":"main","usage":{"inputOther":1,"output":1},"time":7}`), "w", "acct", nil); unnamed.Model != "kimi-code" || *unnamed.RequestID != "main#7#kimi-code#1#1#0" {
+		t.Errorf("a record without a model: %+v", unnamed)
+	}
+	for name, line := range map[string]string{
+		"a call without usage":       kimiUsageLine("main", 9, 0, 0, 0, 0),
+		"a record without a time":    `{"type":"usage.record","agentId":"main","usage":{"inputOther":5,"output":5}}`,
+		"a negative time":            `{"type":"usage.record","agentId":"main","usage":{"inputOther":5,"output":5},"time":-1}`,
+		"another record type":        `{"type":"context.append_loop_event","usage":{"inputOther":5,"output":5},"time":9}`,
+		"usage that isn't an object": `{"type":"usage.record","agentId":"main","usage":7,"time":9}`,
+		"not json":                   `{"type":"usage.record","agentId":"main","usage":{`,
+	} {
+		if _, ok := parseKimiLine([]byte(line), "w", "acct", nil); ok {
+			t.Errorf("%s must be skipped", name)
+		}
+	}
+}
+
+func TestKimiCodeCLIAndDesktopAreOneTool(t *testing.T) {
+	root := t.TempDir()
+	cli, desktop := filepath.Join(root, ".kimi-code"), filepath.Join(root, "kimi-desktop-home")
+	writeLines(t, filepath.Join(cli, "sessions", "wd_project_1", "sess_a", "wire.jsonl"),
+		`{"type":"metadata","protocol_version":"1.5","created_at":1796750000000,"min_protocol_version":"1.5"}`,
+		`{"type":"context.append_message","agentId":"main","message":{"role":"user","id":"u1","content":[{"type":"text","text":"usage.record"}]},"time":1796750001000}`,
+		kimiUsageLine("main", 1_796_750_002_000, 1200, 80, 9000, 0),
+		kimiUsageLine("main", 1_796_750_003_000, 0, 0, 0, 0),
+	)
+	writeLines(t, filepath.Join(cli, "sessions", "wd_project_1", "sess_a", "agents", "explorer", "wire.jsonl"),
+		kimiUsageLine("explorer", 1_796_750_002_500, 300, 40, 0, 100))
+	// A forked session's log opens with a byte-for-byte copy of its parent's, then its own calls.
+	writeLines(t, filepath.Join(cli, "sessions", "wd_project_1", "sess_fork", "wire.jsonl"),
+		kimiUsageLine("main", 1_796_750_002_000, 1200, 80, 9000, 0),
+		kimiUsageLine("main", 1_796_750_009_000, 77, 7, 10, 0))
+	writeLines(t, filepath.Join(cli, "plugins", "managed", "wire.jsonl"), kimiUsageLine("main", 1, 1, 1, 0, 0))
+	writeLines(t, filepath.Join(desktop, "sessions", "wd_other_2", "sess_d", "wire.jsonl"),
+		kimiUsageLine("main", 1_796_750_010_000, 1000, 100, 500, 50))
+
+	locations := []Location{
+		{"Kimi Code", kindKimiCode, cli},
+		{"Kimi Code", kindKimiCode, filepath.Join(cli, "sessions")}, // the same logs: read once
+		{"Kimi Code", kindKimiCode, desktop},
+		{"Kimi Code", kindKimiCode, filepath.Join(root, "missing")},
+	}
+	records, results := collect(locations, options{account: "Windows · TEST", prices: defaultPrices})
+	want := []string{
+		"KimiCode::request::main#1796750002000#kimi-k2.7-code#1200#80#9000",
+		"KimiCode::request::explorer#1796750002500#kimi-k2.7-code#300#40#100",
+		"KimiCode::request::main#1796750009000#kimi-k2.7-code#77#7#10",
+		"KimiCode::request::main#1796750010000#kimi-k2.7-code#1000#100#550",
+	}
+	byKey := map[string]Record{}
+	for _, r := range records {
+		byKey[r.DedupeKey] = r
+		if r.Source != toolKimiCode {
+			t.Errorf("every record belongs to the one tool, got %q", r.Source)
+		}
+	}
+	if len(records) != len(want) {
+		t.Fatalf("got %d records, want %d: %v", len(records), len(want), keysOf(byKey))
+	}
+	for _, key := range want {
+		if _, ok := byKey[key]; !ok {
+			t.Errorf("missing %s (have %v)", key, keysOf(byKey))
+		}
+	}
+	if fork := byKey["KimiCode::request::main#1796750009000#kimi-k2.7-code#77#7#10"]; fork.CacheTokens != 10 || fork.InputTokens != 77 {
+		t.Errorf("the fork's own call is counted: %+v", fork)
+	}
+	if results[1].Files != 0 || !results[1].Found || results[3].Found || results[3].Err != nil {
+		t.Errorf("an overlapping location reads nothing new; a missing home is not found: %+v", results)
+	}
+	if results[2].Files != 1 || results[0].Files != 3 {
+		t.Errorf("the CLI home holds three logs (main, subagent, fork), the desktop one: %+v %+v", results[0], results[2])
+	}
+	if single, found, err := kimiWireLogs(filepath.Join(desktop, "sessions", "wd_other_2", "sess_d", "wire.jsonl")); err != nil || !found || len(single) != 1 {
+		t.Errorf("one log file as a location: %v %v %v", single, found, err)
+	}
+	if _, found, err := kimiWireLogs(filepath.Join(root, "nope")); err != nil || found {
+		t.Errorf("a missing location is not found and no error: %v %v", found, err)
+	}
+}
+
+// miniMaxFixture creates a MiniMax Code runtime database with the given history rows.
+func miniMaxFixture(t *testing.T, path string, rows ...[2]string) {
+	t.Helper()
+	os.MkdirAll(filepath.Dir(path), 0o755)
+	writer, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	if _, err = writer.Exec("CREATE TABLE local_runtime_pi_history_rows (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, role TEXT, created_at_ms INTEGER NOT NULL, data_json TEXT NOT NULL)"); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range rows {
+		if _, err = writer.Exec("INSERT INTO local_runtime_pi_history_rows (session_id, role, created_at_ms, data_json) VALUES (?, ?, 0, ?)", row[0], "assistant", row[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestMiniMaxCodeHistory(t *testing.T) {
+	root := t.TempDir()
+	miniMaxFixture(t, filepath.Join(root, ".minimax", "v2", "sqlite", "runtime-state.sqlite"),
+		[2]string{"mvs_1", `{"id":"resp-1","role":"assistant","model":"MiniMax-M3.1-Flash","provider":"minimax","timestamp":1796750004351.137,"stopReason":"stop","usage":{"input":10300,"output":38,"reasoning":27,"cacheRead":2048,"cacheWrite":3,"cost":{"input":0.001545,"output":0.00231,"cacheRead":0.0000307,"cacheWrite":0.000000045,"total":0.0038857}}}`},
+		[2]string{"mvs_1", `{"id":"resp-err","role":"assistant","model":"MiniMax-M3.1-Flash","timestamp":1796750005000,"stopReason":"error","usage":{"input":9999,"output":999}}`},
+		[2]string{"mvs_1", `{"id":"u1","role":"user","timestamp":1796750001000,"content":[]}`},
+		[2]string{"mvs_2", `{"id":"resp-2","role":"assistant","model":"MiniMax-M4","provider":"minimax","created_at":1796750010000,"stopReason":"stop","usage":{"total_tokens":500,"cache":{"read":10,"write":2}}}`},
+		[2]string{"mvs_2", `{"id":"resp-3","role":"assistant","model":"minimax/MiniMax-M3","timestamp":1796750020000,"stopReason":"stop","usage":{"input":10,"output":5,"reasoning":0,"cost":{"total":0}}}`},
+		[2]string{"mvs_2", `{"id":"resp-4","role":"assistant","model":"MiniMax-M3","usage":{"input":10,"output":5}}`},
+		[2]string{"mvs_2", `{"id":"resp-5","role":"assistant","model":"MiniMax-M3","timestamp":1796750030000,"stopReason":"stop","usage":{"input":0,"output":0,"reasoning":0,"cacheRead":0,"cacheWrite":0}}`},
+	)
+	// A runtime without the history table (or a folder without a database) is simply empty.
+	empty := filepath.Join(root, "old", "v2", "sqlite", "runtime-state.sqlite")
+	os.MkdirAll(filepath.Dir(empty), 0o755)
+	legacy, err := sql.Open("sqlite", empty)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy.Close()
+
+	records, results := collect([]Location{
+		{"MiniMax Code", kindMiniMaxCode, filepath.Join(root, ".minimax")},
+		{"MiniMax Code", kindMiniMaxCode, empty},
+		{"MiniMax Code", kindMiniMaxCode, filepath.Join(root, "missing")},
+	}, options{account: "Windows · TEST", prices: defaultPrices})
+	byKey := map[string]Record{}
+	for _, r := range records {
+		byKey[r.DedupeKey] = r
+	}
+	if len(records) != 3 || results[0].Files != 1 || results[0].Records != 3 || results[1].Err != nil || results[1].Found || results[2].Found {
+		t.Fatalf("got %d records: %+v (%+v)", len(records), records, results)
+	}
+	if r := byKey["MiniMaxCode::request::mvs_1#resp-1"]; r.Source != toolMiniMaxCode || r.Model != "minimax/MiniMax-M3.1-Flash" || r.InputTokens != 10300 || r.OutputTokens != 65 || r.CacheTokens != 2051 || r.CacheCreationTokens != 3 || r.EstimatedCost != 0.0038857 || r.APIKeyHash != "local-minimax-code" || math.Abs(r.Timestamp-1_796_750_004.351137) > 1e-6 {
+		t.Errorf("reasoning joins output, cache reads and writes join cache, the runtime's cost wins: %+v", r)
+	}
+	if r := byKey["MiniMaxCode::request::mvs_2#resp-2"]; r.InputTokens != 500 || r.OutputTokens != 0 || r.CacheTokens != 12 || r.CacheCreationTokens != 2 || r.Model != "minimax/MiniMax-M4" || r.DedupeKey != "MiniMaxCode::request::mvs_2#resp-2" || math.Abs(r.EstimatedCost-(500*0.8/1e6+12*0.05/1e6)) > 1e-12 {
+		t.Errorf("a reply that reports only total_tokens, with a nested cache, is estimated at its model's list price when it reports no cost: %+v", r)
+	}
+	if r := byKey["MiniMaxCode::request::mvs_2#resp-3"]; r.Model != "minimax/MiniMax-M3" || math.Abs(r.EstimatedCost-(10*0.3/1e6+5*1.2/1e6)) > 1e-15 {
+		t.Errorf("a model already carrying its provider keeps its name; a zero cost is estimated: %+v", r)
+	}
+	if db, found, err := miniMaxDatabase(filepath.Join(root, ".minimax", "v2", "sqlite")); err != nil || !found || db != filepath.Join(root, ".minimax", "v2", "sqlite", "runtime-state.sqlite") {
+		t.Errorf("the database resolves from its sqlite folder: %q %v %v", db, found, err)
+	}
+	if _, found, err := miniMaxDatabase(filepath.Join(root, "nope")); err != nil || found {
+		t.Errorf("a folder without a database is not found and no error: %v %v", found, err)
 	}
 }

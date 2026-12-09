@@ -273,3 +273,51 @@ func TestDesktopExtraAdapters(t *testing.T) {
 		}
 	}
 }
+
+// A tool's desktop app and CLI are one tool in the overview, however many locations read them.
+func TestDesktopCountsKimiCodeAndMiniMaxCodeAsOneToolEach(t *testing.T) {
+	db := testDB(t)
+	root := t.TempDir()
+	cli, desktop := filepath.Join(root, ".kimi-code"), filepath.Join(root, "kimi-desktop-home")
+	writeLines(t, filepath.Join(cli, "sessions", "wd_p", "s1", "wire.jsonl"), kimiUsageLine("main", 1_796_750_002_000, 1200, 80, 9000, 0))
+	writeLines(t, filepath.Join(desktop, "sessions", "wd_p", "s2", "wire.jsonl"), kimiUsageLine("main", 1_796_750_010_000, 1000, 100, 500, 50))
+	minimax := filepath.Join(root, ".minimax")
+	miniMaxFixture(t, filepath.Join(minimax, "v2", "sqlite", "runtime-state.sqlite"),
+		[2]string{"mvs_1", `{"id":"resp-1","role":"assistant","model":"MiniMax-M3.1-Flash","provider":"minimax","timestamp":1796750004351,"stopReason":"stop","usage":{"input":10300,"output":38,"reasoning":27,"cacheRead":2048}}`})
+	locations := []Location{
+		{"Kimi Code", kindKimiCode, cli},
+		{"Kimi Code", kindKimiCode, desktop},
+		{"MiniMax Code", kindMiniMaxCode, minimax},
+	}
+	scan := func() ScanReport {
+		report, err := scanDesktop(db, locations, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return report
+	}
+	if report := scan(); report.Sources[0].Name != "Kimi Code" || report.Sources[0].Records != 1 || report.Sources[1].Records != 1 || report.Sources[2].Name != "MiniMax Code" || report.Sources[2].Records != 1 || report.Skipped != 0 {
+		t.Fatalf("first scan: %+v", report)
+	}
+	// The unchanged logs are skipped on the next scan; the SQLite source is asked again.
+	if report := scan(); report.Skipped != 2 || report.Sources[2].Records != 1 || report.Sources[0].Records != 0 {
+		t.Fatalf("second scan: %+v", report)
+	}
+	o, err := overview(db, Filter{Range: "all"}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(o.Distribution) != 2 {
+		t.Fatalf("expected two tools with usage: %+v", o.Distribution)
+	}
+	kimi := o.Distribution[0]
+	if kimi.Source == toolMiniMaxCode {
+		kimi = o.Distribution[1]
+	}
+	if kimi.Source != toolKimiCode || kimi.Requests != 2 || kimi.Total != (1200+80+9000)+(1000+100+550) {
+		t.Errorf("the CLI's and the desktop app's usage add up under one tool: %+v", kimi)
+	}
+	if filtered, err := overview(db, Filter{Range: "all", Source: toolKimiCode}, time.Now()); err != nil || filtered.Totals.Requests != 2 {
+		t.Errorf("the tool filter covers both: %+v %v", filtered.Totals, err)
+	}
+}

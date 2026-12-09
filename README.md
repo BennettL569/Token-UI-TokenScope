@@ -3,7 +3,7 @@
 > A local-first desktop app for macOS and Windows that tracks **token usage, estimated cost, trends and budgets** across local AI coding/chat tools. Both editions can optionally sync usage through your own WebDAV server.
 
 <p>
-  <img alt="version" src="https://img.shields.io/badge/version-1.1.22-7728ff">
+  <img alt="version" src="https://img.shields.io/badge/version-1.1.23-7728ff">
   <img alt="platform" src="https://img.shields.io/badge/macOS-14%2B-blue">
   <img alt="swift" src="https://img.shields.io/badge/Swift-6-orange">
   <img alt="ui" src="https://img.shields.io/badge/UI-SwiftUI-72e7ff">
@@ -61,7 +61,7 @@ It **only reads local files and local SQLite databases**, normalizes and aggrega
 - **In-app updates** — check GitHub Releases and update in place from **Settings → Updates**, with a safe backup-and-rollback swap (an interrupted update never leaves you without an app). Checks run only when you click — no background network.
 - **Export** — CSV / JSON export that **redacts** account / API-key identifiers by default.
 - **Full backup & restore** — export every record plus pricing and budgets to one verified JSON file, and import it on any Mac to get all of it back. Importing only adds missing records and never changes existing ones. The database is also snapshotted automatically before every full re-read, clear, import or data migration, and those snapshots can be imported too.
-- **Windows usage export** — a small standalone program ([tools/windows-exporter](tools/windows-exporter)) exports a Windows PC's Claude Code, Claude Desktop Cowork, Codex, OpenCode and Antigravity usage into a backup file that the Mac app imports.
+- **Windows usage export** — a small standalone program ([tools/windows-exporter](tools/windows-exporter)) exports a Windows PC's Claude Code, Claude Desktop Cowork, Codex, OpenCode, Antigravity, Kimi Code and MiniMax Code usage into a backup file that the Mac app imports.
 
 ---
 
@@ -89,9 +89,11 @@ Built-in adapters include (`AdapterRegistry.defaultAdapters()` has the full list
 
 Extract the Windows ZIP and double-click `TokenScope.exe`. The portable app uses Microsoft Edge WebView2 Runtime on Windows 10 or 11. The first launch scans local usage. Open **数据源 / Data sources** to inspect detected paths or add a custom location. The UI starts in Chinese and supports English under **设置与备份 / Settings & backup**.
 
-The Windows scanner supports Claude Code, Claude Desktop Cowork, Codex, OpenCode, Antigravity (desktop and CLI), OpenClaw, ZCode and Hermes. The dashboard shows token and cost trends, tool shares and requests. Usage records can be searched, filtered and exported to CSV. Calendar budgets support token and USD limits. History and settings are stored in `%LOCALAPPDATA%\TokenScope\usage.sqlite`. Refresh skips unchanged JSONL files, rereads changed files and queries SQLite sources. Missing logs retain their history.
+The Windows scanner supports Claude Code, Claude Desktop Cowork, Codex, OpenCode, Antigravity, OpenClaw, ZCode, Hermes, Kimi Code and MiniMax Code. The dashboard combines desktop and CLI usage under one entry per tool. Kimi Code reads the shared `~/.kimi-code` sessions, legacy `~/.kimi` sessions, and the Kimi desktop app's embedded runtime. MiniMax Code reads session history and usage from the shared `~/.minimax` runtime, named profiles, and the configured CLI data directory. Both readers support custom locations in **Data sources**.
 
-For two-way sync, open **WebDAV 同步 / WebDAV sync** on Windows and use the same server, account and folder as on the Mac. Choose **Test & save**, then **Sync now**. Manual mode is the default. Automatic mode runs once at launch and every 5, 10, 30 or 60 minutes while the app is open. Windows protects the saved app password with current-user DPAPI. The first merge with another device and merges containing retractions create a recovery JSON in `%LOCALAPPDATA%\TokenScope\Backups` when the database contains usage. The five most recent sync snapshots are retained.
+The dashboard shows token and cost trends, tool shares and requests. Usage records can be searched, filtered and exported to CSV. Calendar budgets support token and USD limits. History and settings are stored in `%LOCALAPPDATA%\TokenScope\usage.sqlite`. Refresh skips unchanged JSONL files, rereads changed files and queries SQLite sources. Missing logs retain their history.
+
+For two-way sync, open **WebDAV 同步 / WebDAV sync** on Windows and use the same server, account and folder as on the Mac. Choose **Test & save**, then **Sync now**. Manual mode is the default. Automatic mode runs once at launch and then every 5, 10, 30 or 60 minutes, or every 3, 5, 12 or 24 hours, while the app is open. Windows protects the saved app password with current-user DPAPI. The first merge with another device and merges containing retractions create a recovery JSON in `%LOCALAPPDATA%\TokenScope\Backups` when the database contains usage. The five most recent sync snapshots are retained.
 
 Use **Settings & backup** to exchange a version 1 JSON backup manually. An import adds missing records. Applying the backup's prices and budgets is optional. The menu-bar panel, widgets, in-app updates, and native scanning of Qoder and DeepSeek Harness are currently macOS features.
 
@@ -400,6 +402,7 @@ Token-UI-TokenScope/
 
 | Version | Notes |
 |---|---|
+| **v1.1.23** | Windows x64 and ARM64 now read Kimi Code and MiniMax Code usage from both the desktop app and CLI, with one entry per tool. Recent requests and usage history show readable model names, and search accepts both the displayed name and the original model ID. WebDAV automatic sync adds 3, 5, 12 and 24 hour intervals. |
 | **v1.1.22** | **TokenScope for Windows:** the first Windows build of the app is attached to the release (`TokenScope-1.1.22-Windows-x64.zip` for most PCs, `-arm64.zip` for ARM PCs). **Codex compressed sessions:** Codex 0.173+ compresses sessions once they go cold (`.jsonl` → `.jsonl.zst`); these are now read too, each once, so usage stays complete and keys don't change. **Codex forks no longer counted twice:** a forked session or subagent starts its log with a copy of its parent's turns, which was counted again. Those copies are now skipped, and the ones already stored are removed once at launch, after a safety snapshot (the removal reaches your other Macs through sync; a backup import leaves them out too). **GPT-6.2 prices:** gpt-6.2-astra and gpt-6.2-sol get their list prices, and their records that carried the fallback cost are re-priced. **Faster reading:** very long log lines (Codex keeps screenshots inline) no longer slow a rescan down, e.g. a 274 MB log now parses in 0.5 s instead of 9 s. The Windows exporter (`TokenScopeExport-windows-1.0.3.zip`) gets the same Codex fixes and prices. |
 | **Windows 1.1.22** | Matches the macOS Codex update. Reads the compressed `.jsonl.zst` sessions Codex 0.173+ creates, with keys unchanged by compression. A forked session or subagent's copies of its parent's turns are no longer counted twice. Adds the GPT-6.2 Astra and Sol default prices, and log reading is faster. |
 | **Windows 1.1.21.5** | Matches the macOS v1.1.21 backup cost repair. New imports use the local pricing table for records charged at the generic fallback rates. A one-time repair updates existing local fallback-priced records for models still using default prices, with a recovery snapshot in `%LOCALAPPDATA%\TokenScope\Backups`. WebDAV records keep the originating device’s cost. |

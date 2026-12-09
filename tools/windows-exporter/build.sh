@@ -11,7 +11,8 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 OUT="$ROOT/dist/windows-exporter"
 PKG="$OUT/TokenScopeExport"
-VERSION="$(sed -nE 's/^const version = "(.*)"/\1/p' "$HERE/main.go")"
+VERSION="$(sed -nE 's/^const version = "([^"]*)".*/\1/p' "$HERE/backup.go")"
+[[ -n "$VERSION" ]] || { echo "build.sh: no version constant in backup.go" >&2; exit 1; }
 DB="$HOME/Library/Application Support/TokenScope/usage.sqlite"
 
 cd "$HERE"

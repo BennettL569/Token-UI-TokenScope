@@ -167,11 +167,14 @@ Widget contains no full API key and routes complex configuration back to the mai
 
 ## UI Design System
 
-- Dark sci-fi dashboard
-- Neon cyan/blue/purple accents
-- Glass panels with subtle borders
-- 8px-ish corner radii
-- Hierarchical large numbers
+Tokens, palette and cards live in `Sources/TokenScopeApp/Theme/Theme.swift`; motion lives in `Theme/ScopeEffects.swift`.
+
+- Native macOS shell: `NavigationSplitView` sidebar in three groups, unified toolbar with Refresh All (⌘R), grouped `Form`s for settings screens
+- Adaptive light/dark palette (`ScopePalette`): one restrained accent, a color per tool, stronger fills and borders under Increase Contrast
+- Cards (`ScopeCard`, 10 pt corners) with inset cells one fill level down; system type with monospaced digits for figures
+- Swift Charts trend (cache/input/output stacked) with a hover readout
+- Purposeful motion: figures roll on change, meters and chart bars grow in, headline cards lift on hover, SF Symbol effects for refresh and sync, Liquid Glass filter bar on macOS 26
+- Every animation respects Reduce Motion, and none runs inside tables
 - Tables and forms optimized for resize
 - Empty/error/loading states included
 

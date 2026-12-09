@@ -3,9 +3,11 @@ import TokenScopeCore
 
 struct RootView: View {
     @EnvironmentObject private var store: UsageStore
-    @Environment(\.scopeTheme) private var theme
     @Environment(\.appLanguage) private var lang
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selection: Section = .dashboard
+    @State private var sectionSelectCounts: [Section: Int] = [:]
+    @State private var refreshCompletionPulse = 0
 
     enum Section: String, CaseIterable, Identifiable {
         case dashboard = "Dashboard"
@@ -36,28 +38,114 @@ struct RootView: View {
         }
     }
 
+    private static let overviewSections: [Section] = [.dashboard, .details]
+    private static let configurationSections: [Section] = [.sources, .accounts, .pricing, .budgets]
+    private static let systemSections: [Section] = [.export, .sync, .settings, .widgets]
+
     var body: some View {
         NavigationSplitView {
-            ZStack {
-                theme.sidebarBackground.ignoresSafeArea()
-                List(Section.allCases, selection: $selection) { item in
-                    Label(item.displayName(lang), systemImage: icon(for: item))
-                        .tag(item)
+            List(selection: $selection) {
+                SwiftUI.Section(lang.select("Overview", "概览")) {
+                    ForEach(Self.overviewSections) { item in
+                        sidebarRow(for: item)
+                    }
                 }
-                .scrollContentBackground(.hidden)
+                SwiftUI.Section(lang.select("Configuration", "配置")) {
+                    ForEach(Self.configurationSections) { item in
+                        sidebarRow(for: item)
+                    }
+                }
+                SwiftUI.Section(lang.select("Data & System", "数据与系统")) {
+                    ForEach(Self.systemSections) { item in
+                        sidebarRow(for: item)
+                    }
+                }
             }
-            .navigationSplitViewColumnWidth(min: 190, ideal: 220)
+            .listStyle(.sidebar)
+            .navigationSplitViewColumnWidth(min: 196, ideal: 216, max: 260)
         } detail: {
-            ZStack {
-                theme.backgroundGradient
-                    .ignoresSafeArea()
-                theme.radialGlow
-                    .ignoresSafeArea()
+            ZStack(alignment: .topLeading) {
+                PageBackdropWash()
+
                 selectedView
-                    .padding(22)
+                    .id(selection)
+                    .transition(
+                        reduceMotion
+                            ? .opacity
+                            : .asymmetric(
+                                insertion: .opacity.combined(with: .offset(y: 6)),
+                                removal: .opacity
+                            )
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
+            .animation(reduceMotion ? ScopeMotion.reducedFade : ScopeMotion.pageSwitch, value: selection)
+            .background(ScopePalette.canvasBackground.ignoresSafeArea())
+            .toolbar {
+                ToolbarItemGroup(placement: .primaryAction) {
+                    toolbarProgressView
+
+                    Button {
+                        Task { await store.refreshAll() }
+                    } label: {
+                        Label {
+                            Text(lang.select("Refresh All", "刷新全部"))
+                        } icon: {
+                            RotatingRefreshIcon(
+                                systemName: "arrow.clockwise",
+                                isSpinning: store.isRefreshing,
+                                completionPulse: refreshCompletionPulse
+                            )
+                        }
+                        .labelStyle(.titleAndIcon)
+                    }
+                    .keyboardShortcut("r", modifiers: .command)
+                    .disabled(store.isRefreshing)
+                    .help(lang.select("Refresh all configured data sources (⌘R)", "刷新全部已配置数据源 (⌘R)"))
+                }
             }
         }
+        .onChange(of: selection) { _, newSelection in
+            guard !reduceMotion else { return }
+            sectionSelectCounts[newSelection, default: 0] += 1
+        }
+        .onChange(of: store.isRefreshing) { wasRefreshing, isNowRefreshing in
+            if wasRefreshing && !isNowRefreshing && !reduceMotion {
+                refreshCompletionPulse += 1
+            }
+        }
+    }
 
+    @ViewBuilder
+    private var toolbarProgressView: some View {
+        let isVisible = store.isRefreshing || !store.refreshProgress.isEmpty
+        HStack(spacing: 6) {
+            if isVisible {
+                if store.isRefreshing {
+                    ProgressView()
+                        .controlSize(.small)
+                }
+                if !store.refreshProgress.isEmpty {
+                    Text(store.refreshProgress)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .frame(maxWidth: 260, alignment: .trailing)
+                }
+            }
+        }
+        .animation(reduceMotion ? ScopeMotion.reducedFade : ScopeMotion.easeOut(duration: 0.18), value: isVisible)
+    }
+
+    private func sidebarRow(for item: Section) -> some View {
+        Label {
+            Text(item.displayName(lang))
+        } icon: {
+            Image(systemName: icon(for: item))
+                .symbolEffect(.bounce, value: sectionSelectCounts[item, default: 0])
+        }
+        .tag(item)
     }
 
     @ViewBuilder private var selectedView: some View {
@@ -80,7 +168,7 @@ struct RootView: View {
         case .dashboard: "gauge.with.dots.needle.50percent"
         case .details: "tablecells"
         case .sources: "externaldrive.connected.to.line.below"
-        case .accounts: "person.crop.circle.fill.badge.checkmark"
+        case .accounts: "person.crop.circle"
         case .pricing: "dollarsign.circle"
         case .budgets: "speedometer"
         case .export: "square.and.arrow.up"

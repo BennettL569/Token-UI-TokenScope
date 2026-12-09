@@ -39,7 +39,7 @@
 
 **TokenScope** is for developers who use multiple AI agents / CLI tools and want one **unified, private** dashboard of token usage that is otherwise scattered across each tool's local logs and databases: today / week / month totals, estimated cost, trend charts, tool distribution, budget progress and recent activity.
 
-It **only reads local files and local SQLite databases**, normalizes and aggregates everything on-device, and needs **no API key** to count usage. The UI is a light sci-fi glassmorphism dashboard and also ships a menu-bar mini panel plus WidgetKit widget source.
+It **only reads local files and local SQLite databases**, normalizes and aggregates everything on-device, and needs **no API key** to count usage. The UI is a native macOS app with light and dark appearance and quiet motion, and it also ships a menu-bar mini panel plus WidgetKit widget source.
 
 > The interface is **bilingual (English / 中文)** and defaults to **English**; switch it live in **Settings**. Internally, some enum `rawValue`s are still Chinese because they are persisted as SQLite keys — those are mapped to localized labels for display and never shown raw (see the conventions note under [Architecture](#architecture)).
 
@@ -48,6 +48,7 @@ It **only reads local files and local SQLite databases**, normalizes and aggrega
 ## Features
 
 - **Bilingual UI (English / 中文)** — English by default; switch language live in Settings and the choice is persisted.
+- **Native macOS design** — sidebar navigation, light and dark appearance, a Swift Charts trend with a hover readout, figures that roll when they change, and a Liquid Glass filter bar on macOS 26. All motion follows *Reduce Motion*. **⌘R** refreshes every source.
 - **Unified multi-tool tracking** — aggregates usage from Claude Code, Codex, Hermes, OpenClaw, OpenCode, Qoder, DeepSeek Harness, Antigravity, MiniMax Code, Kimi Code and more in one place. A tool with both a desktop app and a CLI counts as one tool.
 - **Local-first** — reads local logs / SQLite only; data stays on your machine. No telemetry. The only upload is the optional WebDAV sync, to a server you choose.
 - **WebDAV sync across Windows and macOS** — combine usage through your own WebDAV storage (Nutstore/坚果云, Nextcloud, a NAS …), manually or on a schedule. Each device publishes its own weekly files and can recover its published history after reinstalling.

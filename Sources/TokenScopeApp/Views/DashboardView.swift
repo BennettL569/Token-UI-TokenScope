@@ -4,74 +4,61 @@ import TokenScopeCore
 struct DashboardView: View {
     @EnvironmentObject private var store: UsageStore
     @Environment(\.appLanguage) private var lang
-    private static let tokenFormatter: NumberFormatter = {
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .decimal
-        formatter.groupingSeparator = ","
-        formatter.usesGroupingSeparator = true
-        return formatter
-    }()
-    private static let percentFormatter: NumberFormatter = {
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .percent
-        formatter.minimumFractionDigits = 0
-        formatter.maximumFractionDigits = 1
-        return formatter
-    }()
-    private static let dateFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "zh_CN")
-        formatter.dateFormat = "yyyy-MM-dd"
-        return formatter
-    }()
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                HeaderBar(title: "TokenScope", subtitle: lang.select("AI Tokens & Cost Command Center", "AI Tokens 与成本指挥中心"))
+            VStack(alignment: .leading, spacing: ScopeMetrics.sectionSpacing) {
+                PageHeader(
+                    title: lang.select("Dashboard", "仪表盘"),
+                    subtitle: lang.select("Local AI token usage and cost overview", "本地 AI Token 用量与费用概览")
+                )
+
                 RangeFilterBar()
-                if let error = store.errorMessage, !error.isEmpty {
-                    HStack(alignment: .top, spacing: 8) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.orange)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(lang.select("Some sources failed to sync — totals may be incomplete.", "部分数据源同步失败，统计可能不完整。"))
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.orange)
-                            Text(error)
-                                .font(.caption)
-                                .foregroundStyle(Color.scopeTextMuted)
-                                .textSelection(.enabled)
-                        }
-                        Spacer()
+
+                AnimatedBannerSlot(value: store.errorMessage) {
+                    if let error = store.errorMessage, !error.isEmpty {
+                        InlineNoticeBanner(
+                            tone: .warning,
+                            title: lang.select(
+                                "Some sources failed to sync — totals may be incomplete.",
+                                "部分数据源同步失败，统计可能不完整。"
+                            ),
+                            message: error
+                        )
                     }
-                    .padding(10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
                 }
-                metrics
-                HStack(alignment: .top, spacing: 16) {
+
+                metricsSection
+
+                HStack(alignment: .top, spacing: ScopeMetrics.sectionSpacing) {
                     TrendChartView(buckets: store.dashboardSnapshot.trend)
-                        .frame(minHeight: 260)
-                    BudgetOverviewView(rows: store.dashboardSnapshot.budgetRows, budgetProgressMode: $store.budgetProgressMode)
-                        .frame(width: 310)
+                        .frame(maxWidth: .infinity)
+                    BudgetOverviewView(
+                        rows: store.dashboardSnapshot.budgetRows,
+                        budgetProgressMode: $store.budgetProgressMode
+                    )
+                    .frame(width: 324)
                 }
-                HStack(alignment: .top, spacing: 16) {
+
+                HStack(alignment: .top, spacing: ScopeMetrics.sectionSpacing) {
                     ToolDistributionView(
                         groups: store.dashboardSnapshot.toolGroups,
                         activeFilterSummary: activeFilterSummary,
-                        onClearFilter: activeFilterSummary == nil ? nil : { store.searchText = ""; store.selectedTool = nil }
+                        onClearFilter: activeFilterSummary == nil ? nil : {
+                            store.searchText = ""
+                            store.selectedTool = nil
+                        }
                     )
+                    .frame(minWidth: 340, idealWidth: 384, maxWidth: 424)
+
                     RecentUsageView(records: store.dashboardSnapshot.recentRecords)
+                        .frame(maxWidth: .infinity)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .topLeading)
-            .padding(.top, 2)
-            .padding(.horizontal, 12)
-            .padding(.bottom, 28)
+            .padding(.horizontal, ScopeMetrics.pageHorizontalPadding)
+            .padding(.vertical, ScopeMetrics.pageVerticalPadding)
         }
-        .contentMargins(.trailing, 14, for: .scrollContent)
-        .contentMargins(.leading, 2, for: .scrollContent)
         .scrollIndicators(.automatic)
     }
 
@@ -91,7 +78,7 @@ struct DashboardView: View {
         return lang.select("Current filter: \(joined)", "当前筛选：\(joined)")
     }
 
-    private var metrics: some View {
+    private var metricsSection: some View {
         let snapshot = store.dashboardSnapshot
         // Cache creation is only meaningful for Claude Code (Anthropic bills cache writes as a
         // distinct category). When filtered to any other single tool with no cache creation, show
@@ -102,69 +89,206 @@ struct DashboardView: View {
             guard cacheCreationUnavailable, let tool = store.selectedTool else { return nil }
             return lang.select(
                 "Only Claude Code reports cache-creation (write) tokens separately; \(tool.rawValue) doesn't, so this shows N/A.",
-                "仅 Claude Code 会单独上报缓存创建（写入）token，\(tool.rawValue) 不区分，因此显示 N/A。")
+                "仅 Claude Code 会单独上报缓存创建（写入）token，\(tool.rawValue) 不区分，因此显示 N/A。"
+            )
         }()
-        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: 3), spacing: 14) {
-            MetricCard(title: lang.select("Today Tokens", "今日 Tokens"), value: formatTokens(snapshot.today.totalTokens), subtitle: DecimalFormatting.currency(snapshot.today.estimatedCost), accent: .neonCyan)
-            MetricCard(title: lang.select("This Week Tokens", "本周 Tokens"), value: formatTokens(snapshot.week.totalTokens), subtitle: lang.select("Cache hit \(formatPercent(snapshot.week.cacheHitRate))", "缓存命中 \(formatPercent(snapshot.week.cacheHitRate))"), accent: .neonPurple)
-            MetricCard(title: lang.select("This Month Tokens", "本月 Tokens"), value: formatTokens(snapshot.month.totalTokens), subtitle: lang.select("Cache hit \(formatPercent(snapshot.month.cacheHitRate))", "缓存命中 \(formatPercent(snapshot.month.cacheHitRate))"), accent: .neonBlue)
-            MetricCard(title: lang.select("Selected Range Tokens", "所选范围 Tokens"), value: formatTokens(snapshot.selected.totalTokens), subtitle: selectedRangeSubtitle(usage: snapshot.selected), accent: .primary)
-            MetricCard(title: lang.select("Requests", "请求数"), value: formatTokens(snapshot.selected.requestCount), subtitle: lang.select("All \(formatTokens(snapshot.all.requestCount)) requests", "全部 \(formatTokens(snapshot.all.requestCount)) 次"), accent: .neonPurple)
-            MetricCard(title: lang.select("Cache Creation", "缓存创建"), value: cacheCreationUnavailable ? "N/A" : formatTokens(snapshot.selected.cacheCreationTokens), subtitle: lang.select("Cache read \(formatTokens(snapshot.selected.cacheReadTokens))", "缓存读取 \(formatTokens(snapshot.selected.cacheReadTokens))"), accent: .neonBlue, hint: cacheCreationHint)
-            MetricCard(title: lang.select("Cache Hit", "缓存命中"), value: formatPercent(snapshot.selected.cacheHitRate), subtitle: lang.select("Selected-range cache \(formatTokens(snapshot.selected.cacheTokens)) tokens", "所选范围缓存 \(formatTokens(snapshot.selected.cacheTokens)) tokens"), accent: .neonBlue)
-            MetricCard(title: lang.select("All Tokens", "全部 Tokens"), value: formatTokens(snapshot.all.totalTokens), subtitle: lang.select("Cache \(formatTokens(snapshot.all.cacheTokens)) · hit \(formatPercent(snapshot.all.cacheHitRate))", "缓存 \(formatTokens(snapshot.all.cacheTokens)) · 命中 \(formatPercent(snapshot.all.cacheHitRate))"), accent: .primary)
+
+        return VStack(alignment: .leading, spacing: 12) {
+            // Tier 1: Primary time-horizon headlines (Today, This Week, This Month).
+            HStack(spacing: ScopeMetrics.sectionSpacing) {
+                HeadlineMetricCard(
+                    title: lang.select("Today Tokens", "今日 Tokens"),
+                    value: ScopeFormat.tokens(snapshot.today.totalTokens),
+                    numericValue: Double(snapshot.today.totalTokens),
+                    subtitle: DecimalFormatting.currency(snapshot.today.estimatedCost),
+                    subtitleNumericValue: NSDecimalNumber(decimal: snapshot.today.estimatedCost).doubleValue,
+                    emphasizeSubtitle: true
+                )
+                HeadlineMetricCard(
+                    title: lang.select("This Week Tokens", "本周 Tokens"),
+                    value: ScopeFormat.tokens(snapshot.week.totalTokens),
+                    numericValue: Double(snapshot.week.totalTokens),
+                    subtitle: lang.select(
+                        "Cache hit \(ScopeFormat.percent(snapshot.week.cacheHitRate))",
+                        "缓存命中 \(ScopeFormat.percent(snapshot.week.cacheHitRate))"
+                    ),
+                    subtitleNumericValue: snapshot.week.cacheHitRate
+                )
+                HeadlineMetricCard(
+                    title: lang.select("This Month Tokens", "本月 Tokens"),
+                    value: ScopeFormat.tokens(snapshot.month.totalTokens),
+                    numericValue: Double(snapshot.month.totalTokens),
+                    subtitle: lang.select(
+                        "Cache hit \(ScopeFormat.percent(snapshot.month.cacheHitRate))",
+                        "缓存命中 \(ScopeFormat.percent(snapshot.month.cacheHitRate))"
+                    ),
+                    subtitleNumericValue: snapshot.month.cacheHitRate
+                )
+            }
+
+            // Tier 2: Filtered range & breakdown ledger strip (5 compact metrics divided by hairlines).
+            ScopeCard(padding: 0) {
+                HStack(spacing: 0) {
+                    SecondaryMetricCell(
+                        title: lang.select("Selected Range Tokens", "所选范围 Tokens"),
+                        value: ScopeFormat.tokens(snapshot.selected.totalTokens),
+                        numericValue: Double(snapshot.selected.totalTokens),
+                        subtitle: selectedRangeSubtitle(usage: snapshot.selected)
+                    )
+                    Divider()
+                    SecondaryMetricCell(
+                        title: lang.select("Requests", "请求数"),
+                        value: ScopeFormat.tokens(snapshot.selected.requestCount),
+                        numericValue: Double(snapshot.selected.requestCount),
+                        subtitle: lang.select(
+                            "All \(ScopeFormat.tokens(snapshot.all.requestCount)) requests",
+                            "全部 \(ScopeFormat.tokens(snapshot.all.requestCount)) 次"
+                        )
+                    )
+                    Divider()
+                    SecondaryMetricCell(
+                        title: lang.select("Cache Creation", "缓存创建"),
+                        value: cacheCreationUnavailable ? "N/A" : ScopeFormat.tokens(snapshot.selected.cacheCreationTokens),
+                        numericValue: cacheCreationUnavailable ? nil : Double(snapshot.selected.cacheCreationTokens),
+                        subtitle: lang.select(
+                            "Cache read \(ScopeFormat.tokens(snapshot.selected.cacheReadTokens))",
+                            "缓存读取 \(ScopeFormat.tokens(snapshot.selected.cacheReadTokens))"
+                        ),
+                        isMutedValue: cacheCreationUnavailable,
+                        hint: cacheCreationHint
+                    )
+                    Divider()
+                    SecondaryMetricCell(
+                        title: lang.select("Cache Hit", "缓存命中"),
+                        value: ScopeFormat.percent(snapshot.selected.cacheHitRate),
+                        numericValue: snapshot.selected.cacheHitRate,
+                        subtitle: lang.select(
+                            "Selected-range cache \(ScopeFormat.tokens(snapshot.selected.cacheTokens)) tokens",
+                            "所选范围缓存 \(ScopeFormat.tokens(snapshot.selected.cacheTokens)) tokens"
+                        )
+                    )
+                    Divider()
+                    SecondaryMetricCell(
+                        title: lang.select("All Tokens", "全部 Tokens"),
+                        value: ScopeFormat.tokens(snapshot.all.totalTokens),
+                        numericValue: Double(snapshot.all.totalTokens),
+                        subtitle: lang.select(
+                            "Cache \(ScopeFormat.tokens(snapshot.all.cacheTokens)) · hit \(ScopeFormat.percent(snapshot.all.cacheHitRate))",
+                            "缓存 \(ScopeFormat.tokens(snapshot.all.cacheTokens)) · 命中 \(ScopeFormat.percent(snapshot.all.cacheHitRate))"
+                        )
+                    )
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
         }
-    }
-
-    private func formatTokens(_ tokens: Int) -> String {
-        Self.tokenFormatter.string(from: NSNumber(value: tokens)) ?? "\(tokens)"
-    }
-
-    private func formatPercent(_ value: Double) -> String {
-        Self.percentFormatter.string(from: NSNumber(value: value)) ?? "0%"
     }
 
     private func selectedRangeSubtitle(usage: AggregatedUsage) -> String {
         if store.usesCustomDateRange {
             let separator = lang.select(" to ", " 至 ")
-            return "\(Self.dateFormatter.string(from: store.customDateRange.start))\(separator)\(Self.dateFormatter.string(from: store.customDateRange.end)) · \(DecimalFormatting.currency(usage.estimatedCost))"
+            return "\(ScopeFormat.date(store.customDateRange.start))\(separator)\(ScopeFormat.date(store.customDateRange.end)) · \(DecimalFormatting.currency(usage.estimatedCost))"
         }
         return "\(store.selectedRange.displayName(lang)) · \(DecimalFormatting.currency(usage.estimatedCost))"
     }
 }
 
-struct HeaderBar: View {
-    @EnvironmentObject private var store: UsageStore
-    @Environment(\.appLanguage) private var lang
+private struct HeadlineMetricCard: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let title: String
+    let value: String
+    let numericValue: Double
     let subtitle: String
+    var subtitleNumericValue: Double? = nil
+    var emphasizeSubtitle: Bool = false
 
     var body: some View {
-        HStack(spacing: 16) {
-            VStack(alignment: .leading, spacing: 4) {
+        ScopeCard(interactive: true, showsAccentSheen: true) {
+            VStack(alignment: .leading, spacing: 6) {
                 Text(title)
-                    .font(.system(size: 34, weight: .black, design: .rounded))
-                    .foregroundStyle(LinearGradient(colors: [.neonCyan, .neonPurple], startPoint: .leading, endPoint: .trailing))
-                Text(subtitle)
-                    .font(.callout)
-                    .foregroundStyle(Color.scopeTextMuted)
-            }
-            Spacer()
-            if store.isRefreshing { ProgressView().controlSize(.small) }
-            if !store.refreshProgress.isEmpty {
-                Text(store.refreshProgress)
-                    .font(.caption)
-                    .foregroundStyle(Color.scopeTextMuted)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
+
+                Text(value)
+                    .font(.system(size: 26, weight: .semibold, design: .default))
+                    .tracking(-0.4)
+                    .monospacedDigit()
+                    .foregroundStyle(.primary)
                     .minimumScaleFactor(0.7)
+                    .lineLimit(1)
+                    .numericRoll(value: numericValue, reduceMotion: reduceMotion)
+
+                Group {
+                    if let subtitleNumericValue {
+                        Text(subtitle)
+                            .numericRoll(value: subtitleNumericValue, reduceMotion: reduceMotion)
+                    } else {
+                        Text(subtitle)
+                    }
+                }
+                .font(.callout.monospacedDigit().weight(emphasizeSubtitle ? .medium : .regular))
+                .foregroundStyle(emphasizeSubtitle ? ScopePalette.accent : .secondary)
+                .lineLimit(1)
             }
-            Button {
-                Task { await store.refreshAll() }
-            } label: {
-                Label(lang.select("Refresh All", "刷新全部"), systemImage: "arrow.clockwise")
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+private struct SecondaryMetricCell: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isHovered = false
+    let title: String
+    let value: String
+    var numericValue: Double? = nil
+    let subtitle: String
+    var isMutedValue: Bool = false
+    var hint: String? = nil
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 4) {
+                Text(title)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                if let hint {
+                    Image(systemName: "info.circle")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .accessibilityLabel(hint)
+                }
             }
-            .buttonStyle(.borderedProminent)
-            .tint(.neonBlue)
+            .help(hint ?? "")
+
+            Group {
+                if let numericValue {
+                    Text(value)
+                        .numericRoll(value: numericValue, reduceMotion: reduceMotion)
+                } else {
+                    Text(value)
+                }
+            }
+            .font(.system(size: 17, weight: .semibold, design: .default))
+            .monospacedDigit()
+            .foregroundStyle(isMutedValue ? .secondary : .primary)
+            .minimumScaleFactor(0.75)
+            .lineLimit(1)
+
+            Text(subtitle)
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 12)
+        .background(isHovered ? ScopePalette.cellHoverFill : Color.clear)
+        .animation(reduceMotion ? ScopeMotion.reducedFade : ScopeMotion.hover, value: isHovered)
+        .onHover { hovering in
+            if isHovered != hovering { isHovered = hovering }
         }
     }
 }
@@ -172,6 +296,9 @@ struct HeaderBar: View {
 struct RangeFilterBar: View {
     @EnvironmentObject private var store: UsageStore
     @Environment(\.appLanguage) private var lang
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @FocusState private var searchFocused: Bool
+
     /// Local mirror of the search field. Keystrokes update this immediately, but the store's
     /// `searchText` (which drives the full-record-set dashboard rebuild) is only updated after
     /// a short pause, so fast typing no longer triggers an O(records) rebuild per keystroke.
@@ -184,43 +311,63 @@ struct RangeFilterBar: View {
     @State private var customEndDraft = Date()
 
     var body: some View {
-        GlassPanel {
-            VStack(alignment: .leading, spacing: 12) {
+        FilterBarSurface(padding: 12) {
+            VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .center, spacing: 12) {
                     Picker(lang.select("Time Range", "时间范围"), selection: $store.selectedRange) {
-                        ForEach(TimeRange.allCases) { range in Text(range.displayName(lang)).tag(range) }
+                        ForEach(TimeRange.allCases) { range in
+                            Text(range.displayName(lang)).tag(range)
+                        }
                     }
+                    .labelsHidden()
                     .pickerStyle(.segmented)
-                    .frame(minWidth: 260, idealWidth: 360, maxWidth: 420)
-                    .layoutPriority(1)
+                    .frame(minWidth: 260, idealWidth: 320, maxWidth: 360)
+                    .accessibilityLabel(lang.select("Time Range", "时间范围"))
+
+                    Picker(
+                        lang.select("Tool", "工具"),
+                        selection: Binding(
+                            get: { store.selectedTool ?? ToolKind?.none },
+                            set: { store.selectedTool = $0 }
+                        )
+                    ) {
+                        Text(lang.select("All Tools", "全部工具")).tag(ToolKind?.none)
+                        ForEach(ToolKind.allCases) { tool in
+                            Text(tool.rawValue).tag(Optional(tool))
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .frame(width: 164)
+                    .accessibilityLabel(lang.select("Tool", "工具"))
+
+                    Spacer(minLength: 8)
 
                     Toggle(lang.select("Custom", "自定义"), isOn: $store.usesCustomDateRange)
                         .toggleStyle(.switch)
+                        .controlSize(.small)
                         .fixedSize()
-
-                    Picker(lang.select("Tool", "工具"), selection: Binding(get: { store.selectedTool ?? ToolKind?.none }, set: { store.selectedTool = $0 })) {
-                        Text(lang.select("All Tools", "全部工具")).tag(ToolKind?.none)
-                        ForEach(ToolKind.allCases) { tool in Text(tool.rawValue).tag(Optional(tool)) }
-                    }
-                    .frame(width: 180)
-
-                    Spacer(minLength: 0)
                 }
 
                 if store.usesCustomDateRange {
+                    Divider()
                     HStack(alignment: .center, spacing: 8) {
                         Text(lang.select("Custom Range", "自定义范围"))
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(Color.scopeTextMuted)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
                         DatePicker(lang.select("Start", "开始"), selection: $customStartDraft, displayedComponents: .date)
+                            .labelsHidden()
                             .datePickerStyle(.compact)
-                            .frame(width: 142)
+                            .frame(width: 118)
+                            .accessibilityLabel(lang.select("Start", "开始"))
                         Text(lang.select("to", "至"))
                             .font(.caption)
-                            .foregroundStyle(Color.scopeTextMuted)
+                            .foregroundStyle(.secondary)
                         DatePicker(lang.select("End", "结束"), selection: $customEndDraft, displayedComponents: .date)
+                            .labelsHidden()
                             .datePickerStyle(.compact)
-                            .frame(width: 142)
+                            .frame(width: 118)
+                            .accessibilityLabel(lang.select("End", "结束"))
                         Spacer(minLength: 0)
                     }
                     .onAppear {
@@ -235,25 +382,67 @@ struct RangeFilterBar: View {
                         let next = CustomDateRange(start: customStartDraft, end: customEndDraft)
                         if store.customDateRange != next { store.customDateRange = next }
                     }
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
                 }
 
-                TextField(lang.select("Search account / model / API Key identity", "搜索账号 / 模型 / API Key 标识"), text: $searchDraft)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(maxWidth: .infinity)
-                    .onAppear { if searchDraft != store.searchText { searchDraft = store.searchText } }
-                    .task(id: searchDraft) {
-                        // Debounce: a new keystroke cancels this task before the sleep elapses.
-                        try? await Task.sleep(nanoseconds: 250_000_000)
-                        guard !Task.isCancelled, store.searchText != searchDraft else { return }
-                        store.searchText = searchDraft
-                    }
-                    // Reflect external clears (e.g. the tool-distribution "Clear filter" button) back
-                    // into the field; otherwise the draft would re-push the stale term after debounce.
-                    .onChange(of: store.searchText) { _, newValue in
-                        if newValue != searchDraft { searchDraft = newValue }
-                    }
+                searchField
             }
+            .animation(reduceMotion ? ScopeMotion.reducedFade : ScopeMotion.easeOut(duration: 0.18), value: store.usesCustomDateRange)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    private var searchField: some View {
+        let shape = RoundedRectangle(cornerRadius: ScopeMetrics.innerCornerRadius, style: .continuous)
+        return HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.callout)
+                .foregroundStyle(searchFocused ? ScopePalette.accent : .secondary)
+                .accessibilityHidden(true)
+
+            TextField(
+                lang.select("Search account / model / API Key identity", "搜索账号 / 模型 / API Key 标识"),
+                text: $searchDraft
+            )
+            .textFieldStyle(.plain)
+            .font(.callout)
+            .focused($searchFocused)
+            .onAppear { if searchDraft != store.searchText { searchDraft = store.searchText } }
+            .task(id: searchDraft) {
+                // Debounce: a new keystroke cancels this task before the sleep elapses.
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                guard !Task.isCancelled, store.searchText != searchDraft else { return }
+                store.searchText = searchDraft
+            }
+            // Reflect external clears (e.g. the tool-distribution "Clear filter" button) back
+            // into the field; otherwise the draft would re-push the stale term after debounce.
+            .onChange(of: store.searchText) { _, newValue in
+                if newValue != searchDraft { searchDraft = newValue }
+            }
+
+            if !searchDraft.isEmpty {
+                Button {
+                    searchDraft = ""
+                    if !store.searchText.isEmpty { store.searchText = "" }
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help(lang.select("Clear search", "清除搜索"))
+                .accessibilityLabel(lang.select("Clear search", "清除搜索"))
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(Color(nsColor: .textBackgroundColor), in: shape)
+        .overlay(
+            shape.strokeBorder(
+                searchFocused ? ScopePalette.accent.opacity(0.6) : ScopePalette.cardBorder,
+                lineWidth: searchFocused ? 1.25 : 1
+            )
+        )
+        .animation(reduceMotion ? ScopeMotion.reducedFade : ScopeMotion.easeOut(duration: 0.15), value: searchFocused)
     }
 }

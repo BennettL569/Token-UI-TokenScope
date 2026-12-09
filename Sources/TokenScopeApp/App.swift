@@ -8,7 +8,7 @@ struct TokenScopeApp: App {
     @StateObject private var updater = UpdateManager()
 
     var body: some Scene {
-        WindowGroup {
+        WindowGroup("TokenScope") {
             ScopeThemeReader {
                 RootView()
                     .environmentObject(store)
@@ -27,7 +27,9 @@ struct TokenScopeApp: App {
                     }
             }
         }
-        .windowStyle(.hiddenTitleBar)
+        .windowStyle(.titleBar)
+        .windowToolbarStyle(.unified(showsTitle: false))
+        .defaultSize(width: 1200, height: 780)
 
         MenuBarExtra {
             ScopeThemeReader {
@@ -38,6 +40,8 @@ struct TokenScopeApp: App {
         } label: {
             let today = store.dashboardSnapshot.today
             Text(store.menuBarShowsCost ? DecimalFormatting.currency(today.estimatedCost) : "\(today.totalTokens) tok")
+                .monospacedDigit()
         }
+        .menuBarExtraStyle(.window)
     }
 }

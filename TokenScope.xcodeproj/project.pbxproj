@@ -66,6 +66,7 @@
 		D0DE00000000000000000003 /* QoderSQLiteUsageAdapter.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0DE00000000000000000001 /* QoderSQLiteUsageAdapter.swift */; };
 		D4F45D445A83E89FDD69E314 /* TokenScopeCore.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = A694A164EA4AE650A9F485E3 /* TokenScopeCore.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		DBBED15B80474E812169EDCD /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 99A9AFA0F7ECE55B05E877A9 /* Theme.swift */; };
+		D0DE00000000000000000041 /* ScopeEffects.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0DE00000000000000000042 /* ScopeEffects.swift */; };
 		DD65483C746DCEA646BD024E /* ImportExport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F19DA2B91CBDAA8A6E0F790 /* ImportExport.swift */; };
 		E00FE22A7B7EA8CC706EFEAA /* XCTest.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 1448699AE41EB27FA095FBF9 /* XCTest.framework */; };
 		EA0BF631AEB83B74D4BFB64F /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1B9732FC14793F41770A905 /* Models.swift */; };
@@ -177,6 +178,7 @@
 		902F0221473B6D95A807B58F /* ReadOnlySQLite.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ReadOnlySQLite.swift; path = Sources/TokenScopeCore/Adapters/ReadOnlySQLite.swift; sourceTree = SOURCE_ROOT; };
 		94CF14953188D561B711863F /* Localization.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Localization.swift; path = Sources/TokenScopeCore/Services/Localization.swift; sourceTree = SOURCE_ROOT; };
 		99A9AFA0F7ECE55B05E877A9 /* Theme.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Theme.swift; path = Sources/TokenScopeApp/Theme/Theme.swift; sourceTree = SOURCE_ROOT; };
+		D0DE00000000000000000042 /* ScopeEffects.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ScopeEffects.swift; path = Sources/TokenScopeApp/Theme/ScopeEffects.swift; sourceTree = SOURCE_ROOT; };
 		A694A164EA4AE650A9F485E3 /* TokenScopeCore.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = TokenScopeCore.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		A71DD59819FA65C24B03E35D /* RootView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = RootView.swift; path = Sources/TokenScopeApp/Views/RootView.swift; sourceTree = SOURCE_ROOT; };
 		C5E70C6F0260C49EA0A1B272 /* Utilities.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Utilities.swift; path = Sources/TokenScopeCore/Services/Utilities.swift; sourceTree = SOURCE_ROOT; };
@@ -382,6 +384,7 @@
 			children = (
 				616FF21BFC7B4BDB1641E61C /* App.swift */,
 				99A9AFA0F7ECE55B05E877A9 /* Theme.swift */,
+				D0DE00000000000000000042 /* ScopeEffects.swift */,
 				27E7D38213C7A3B8E5286654 /* ChartsAndBudget.swift */,
 				0B4CCA93232D440B931F82F9 /* DashboardView.swift */,
 				65EAC7718757E8764A12E227 /* ExportSettingsWidgetViews.swift */,
@@ -612,6 +615,7 @@
 			files = (
 				6F9CD124430921AAB1B4EB15 /* App.swift in Sources */,
 				DBBED15B80474E812169EDCD /* Theme.swift in Sources */,
+				D0DE00000000000000000041 /* ScopeEffects.swift in Sources */,
 				C5C16310EBCD19AFAD866848 /* ChartsAndBudget.swift in Sources */,
 				15EE40E3C3A821460333E84D /* DashboardView.swift in Sources */,
 				CD4BC7C70E0015F38F1BFE8F /* ExportSettingsWidgetViews.swift in Sources */,

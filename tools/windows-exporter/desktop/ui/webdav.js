@@ -140,6 +140,7 @@ function showWebDAV() {
   const modes = [
     [0, t('手动', 'Manual')],
     ...[5, 10, 30, 60].map((n) => [n, t('每 ' + n + ' 分钟', 'Every ' + n + ' min')]),
+    ...[3, 5, 12, 24].map((n) => [n * 60, t('每 ' + n + ' 小时', 'Every ' + n + ' hours')]),
   ];
   const interval = select(
     modes,

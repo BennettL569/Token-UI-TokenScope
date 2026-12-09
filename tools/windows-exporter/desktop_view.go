@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -44,8 +45,9 @@ func (f Filter) predicate(now time.Time) (string, []any, error) {
 		args = append(args, f.Source)
 	}
 	if f.Search != "" {
-		where += " AND (instr(lower(model),lower(?))>0 OR instr(lower(source),lower(?))>0)"
-		args = append(args, f.Search, f.Search)
+		where += " AND (instr(lower(model),lower(?))>0 OR instr(lower(source),lower(?))>0 OR " +
+			"(source IN ('" + toolKimiCode + "','" + toolMiniMaxCode + "') AND instr(lower(tokenscope_model_name(source,model)),lower(?))>0))"
+		args = append(args, f.Search, f.Search, f.Search)
 	}
 	return where, args, nil
 }
@@ -84,7 +86,7 @@ type Overview struct {
 	Totals       Totals
 	Trend        []Point
 	Distribution []ToolTotal
-	Tools        []string
+	Tools        []string // selectable tool IDs, including supported readers with no usage yet
 	Budgets      []BudgetUsage
 }
 
@@ -99,7 +101,7 @@ func overview(db *sql.DB, f Filter, now time.Time) (Overview, error) {
 		return out, err
 	}
 	defer tx.Rollback()
-	rows, err := tx.Query("SELECT DISTINCT source FROM usage ORDER BY source")
+	rows, err := tx.Query("SELECT DISTINCT source FROM usage")
 	if err != nil {
 		return out, err
 	}
@@ -116,6 +118,12 @@ func overview(db *sql.DB, f Filter, now time.Time) (Overview, error) {
 	if err != nil {
 		return out, err
 	}
+	for _, source := range desktopSourceTypes {
+		if !slices.Contains(out.Tools, source.Tool) {
+			out.Tools = append(out.Tools, source.Tool)
+		}
+	}
+	sort.Strings(out.Tools)
 	rows, err = tx.Query("SELECT ts,source,input,output,cache,creation,cost FROM usage"+where+" ORDER BY ts", args...)
 	if err != nil {
 		return out, err
@@ -232,6 +240,7 @@ const detailOrder = " ORDER BY ts DESC,dedupe"
 func detailRow(rows *sql.Rows) (Detail, error) {
 	var r Detail
 	err := rows.Scan(&r.Timestamp, &r.Source, &r.Model, &r.Input, &r.Output, &r.CacheRead, &r.CacheWrite, &r.Cost)
+	r.Model = desktopModelName(r.Source, r.Model)
 	return r, err
 }
 

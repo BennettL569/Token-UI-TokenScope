@@ -28,16 +28,6 @@ const ranges = {
   all: ['全部时间', 'All time'],
 };
 const periods = { 每日: ['每日', 'Daily'], 每周: ['每周', 'Weekly'], 每月: ['每月', 'Monthly'] };
-const sourceNames = [
-  'Claude Code',
-  'Claude Desktop Cowork',
-  'Codex',
-  'OpenCode',
-  'Antigravity',
-  'OpenClaw',
-  'ZCode',
-  'Hermes',
-];
 const colors = {
   CodeX: '#7650e8',
   ClaudeCode: '#1ea9cf',
@@ -49,6 +39,8 @@ const colors = {
   Qoder: '#457d89',
   QoderCN: '#875a8e',
   DeepSeekHarness: '#4c53b0',
+  KimiCode: '#0f9d8a',
+  MiniMaxCode: '#e0455a',
 };
 let state,
   api,
@@ -73,7 +65,7 @@ const money = (v) =>
     currency: 'USD',
     maximumFractionDigits: v > 0 && v < 0.01 ? 6 : 2,
   }).format(v);
-const tool = (v) => ({ CodeX: 'Codex', ClaudeCode: 'Claude Code' })[v] || v;
+const tool = (id) => state.SourceTypes.find((s) => s.Tool === id)?.Name || id;
 const color = (v) => colors[v] || '#617b99';
 const icon = (k) =>
   el('span', { className: 'ico', 'aria-hidden': 'true' }, String.fromCharCode(icons[k]));
@@ -632,7 +624,7 @@ function showSources() {
       : null,
   );
   const type = select(
-    sourceNames.map((name, i) => [String(i), name]),
+    state.SourceTypes.map((s, i) => [String(i), s.Name]),
     '0',
     () => (help.textContent = hints[Number(type.value)]),
     t('工具', 'Tool'),
@@ -648,6 +640,11 @@ function showSources() {
     t('选择 OpenClaw 的 agents 文件夹。', 'Choose the OpenClaw agents directory.'),
     t('选择 ZCode 的 rollout 文件夹。', 'Choose the ZCode rollout directory.'),
     t('选择 Hermes 的 state.db 文件。', 'Choose the Hermes state.db file.'),
+    t(
+      '选择 Kimi Code 的数据目录（.kimi-code 或旧版 .kimi）、sessions 文件夹或单个会话文件夹。',
+      'Choose a Kimi Code data folder (.kimi-code or legacy .kimi), its sessions folder or a session folder.',
+    ),
+    t('选择 MiniMax Code 的数据目录（默认为 .minimax）。', 'Choose the MiniMax Code data folder (normally .minimax).'),
   );
   const help = note(hints[0]);
   const custom = panel(

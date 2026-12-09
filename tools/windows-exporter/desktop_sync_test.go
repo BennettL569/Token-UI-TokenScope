@@ -18,6 +18,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"golang.org/x/net/webdav"
 )
@@ -352,4 +354,76 @@ func TestWebDAVSaveAndForget(t *testing.T) {
 	if !errors.Is(d.SyncWebDAV(), errWebDAVBusy) {
 		t.Fatal("concurrent sync accepted")
 	}
+}
+
+// The "同步频率" menu offers manual, 5 / 10 / 30 / 60 minutes and 3 / 5 / 12 / 24 hours.
+func TestWebDAVIntervalAcceptsTheOfferedIntervals(t *testing.T) {
+	_, _, srv := testFolder(t)
+	d := &Desktop{db: testDB(t), ctx: context.Background(), dataDir: t.TempDir()}
+	if err := d.ConnectWebDAV(srv.URL+"/dav", "nested/folder", "demo", "test-only"); err != nil {
+		t.Fatal(err)
+	}
+	for _, minutes := range []int{0, 5, 10, 30, 60, 180, 300, 720, 1440} {
+		if err := d.WebDAVInterval(minutes); err != nil {
+			t.Fatalf("%d minutes: %v", minutes, err)
+		}
+		a, err := loadAccount(d.db)
+		if err != nil || a.Minutes != minutes {
+			t.Fatalf("%d minutes was saved as %d (%v)", minutes, a.Minutes, err)
+		}
+	}
+	for _, minutes := range []int{-60, 7, 90, 1441} {
+		if err := d.WebDAVInterval(minutes); err == nil {
+			t.Errorf("%d minutes isn't offered and must be rejected", minutes)
+		}
+	}
+}
+
+func TestWebDAVHourlyTimer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		d := &Desktop{db: testDB(t), ctx: ctx, reschedule: make(chan struct{}, 1)}
+		// Stop each attempt at URL validation. The exchange tests cover the server interaction.
+		account := davAccount{WebDAVSettings: WebDAVSettings{Server: "invalid", Minutes: 180}}
+		if err := saveMeta(d.db, "dav-account", account); err != nil {
+			t.Fatal(err)
+		}
+		attempts := 0
+		d.notifySync = func() {
+			if d.syncing.Load() {
+				attempts++
+			}
+		}
+		go d.scheduleWebDAV(ctx)
+		synctest.Wait()
+		if attempts != 1 {
+			t.Fatalf("expected one sync at startup, got %d", attempts)
+		}
+		for i, hours := range []int{3, 5, 12, 24} {
+			if err := d.WebDAVInterval(hours * 60); err != nil {
+				t.Fatal(err)
+			}
+			synctest.Wait()
+			time.Sleep(time.Duration(hours)*time.Hour - time.Second)
+			synctest.Wait()
+			if attempts != i+1 {
+				t.Fatalf("%dh sync started early: %d attempts", hours, attempts)
+			}
+			time.Sleep(time.Second)
+			synctest.Wait()
+			if attempts != i+2 {
+				t.Fatalf("%dh sync missed its deadline: %d attempts", hours, attempts)
+			}
+		}
+		if err := d.WebDAVInterval(0); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		time.Sleep(24 * time.Hour)
+		synctest.Wait()
+		if attempts != 5 {
+			t.Fatalf("sync continued in manual mode: %d attempts", attempts)
+		}
+	})
 }

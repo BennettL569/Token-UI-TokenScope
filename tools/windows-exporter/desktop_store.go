@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -151,6 +152,23 @@ func validateSettings(s Settings) error {
 	return nil
 }
 
+type SourceType struct{ Name, Tool string }
+
+// Indexes are the locationKind values saved in custom locations. Two readers can
+// contribute to one tool in the dashboard (e.g. Claude Code and Cowork).
+var desktopSourceTypes = []SourceType{
+	kindClaude:      {"Claude Code", toolClaudeCode},
+	kindCowork:      {"Claude Desktop Cowork", toolClaudeCode},
+	kindCodex:       {"Codex", toolCodex},
+	kindOpenCode:    {"OpenCode", toolOpenCode},
+	kindAntigravity: {"Antigravity", toolAntigravity},
+	kindOpenClaw:    {"OpenClaw", "OpenClaw"},
+	kindZCode:       {"ZCode", "ZCode"},
+	kindHermes:      {"Hermes", "Hermes"},
+	kindKimi:        {"Kimi Code", toolKimiCode},
+	kindMiniMax:     {"MiniMax Code", toolMiniMaxCode},
+}
+
 type SourceStatus struct {
 	Name, Path, Error string
 	Found             bool
@@ -215,8 +233,16 @@ func scanDesktop(db *sql.DB, locations []Location, full bool) (ScanReport, error
 	if err != nil {
 		return report, err
 	}
+	// A MiniMax runtime can migrate history from SQLite to files between scans. Preserve
+	// the ID already used by backups even after the table supplying it disappears.
+	previousIDs := map[string]string{}
+	if err := readMeta(db, "minimax-history-ids", &previousIDs); err != nil {
+		return report, err
+	}
+	miniMaxIDs := make(map[string]string, len(previousIDs))
+	maps.Copy(miniMaxIDs, previousIDs)
 	host, _ := os.Hostname()
-	records, results := collect(dedupeLocations(locations), options{account: "Windows · " + host, prices: prices, readLog: readLog})
+	records, results := collect(dedupeLocations(locations), options{account: "Windows · " + host, prices: prices, readLog: readLog, desktop: &desktopScanState{miniMaxIDs: miniMaxIDs}})
 	for _, r := range results {
 		s := SourceStatus{Name: r.Name, Path: r.Path, Found: r.Found, Files: r.Files, Records: r.Records}
 		if r.Err != nil {
@@ -229,6 +255,11 @@ func scanDesktop(db *sql.DB, locations []Location, full bool) (ScanReport, error
 		return report, err
 	}
 	defer tx.Rollback()
+	if len(miniMaxIDs) != len(previousIDs) {
+		if err := preserveMiniMaxIDs(tx, previousIDs, miniMaxIDs, records); err != nil {
+			return report, err
+		}
+	}
 	if _, err = putRecords(tx, records, true); err != nil {
 		return report, err
 	}
@@ -242,6 +273,33 @@ func scanDesktop(db *sql.DB, locations []Location, full bool) (ScanReport, error
 		return report, err
 	}
 	return report, tx.Commit()
+}
+
+// If the usage table was scanned before its legacy message history became available, the
+// projected ID is already in the dashboard and may already have been synced to other devices.
+func preserveMiniMaxIDs(tx *sql.Tx, previous, ids map[string]string, records []Record) error {
+	projected := map[string]string{}
+	for key, id := range ids {
+		if _, known := previous[key]; known {
+			continue
+		}
+		var exists bool
+		if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM usage WHERE dedupe=?)", toolMiniMaxCode+"::request::"+key).Scan(&exists); err != nil {
+			return err
+		}
+		if exists {
+			projected[id] = key
+			ids[key] = ""
+		}
+	}
+	for i, r := range records {
+		if r.Source == toolMiniMaxCode && r.RequestID != nil {
+			if key, ok := projected[*r.RequestID]; ok {
+				records[i] = miniMaxWithID(r, key)
+			}
+		}
+	}
+	return saveMeta(tx, "minimax-history-ids", ids)
 }
 
 func exportBackup(db *sql.DB, path string) error {

@@ -5,7 +5,21 @@ package main
 import (
 	"database/sql"
 	"math"
+	"slices"
 )
+
+// Desktop history keeps MiniMax's provider-qualified IDs. Price those IDs from
+// the same defaults the standalone exporter uses for its unqualified records.
+var desktopDefaultPrices = func() []Price {
+	prices := slices.Clone(defaultPrices)
+	for _, price := range defaultPrices {
+		if price.Tool == toolMiniMaxCode {
+			price.Model = "minimax/" + price.Model
+			prices = append(prices, price)
+		}
+	}
+	return prices
+}()
 
 func desktopPrices(q metaReader) ([]Price, error) {
 	var prices []Price
@@ -13,7 +27,7 @@ func desktopPrices(q metaReader) ([]Price, error) {
 		return nil, err
 	}
 	if prices == nil {
-		return defaultPrices, nil
+		return desktopDefaultPrices, nil
 	}
 	return prices, nil
 }
@@ -35,8 +49,8 @@ func repriceFallback(r Record, prices []Price) float64 {
 // An edited row under any tool excludes the model because pricing can fall
 // back to another tool's row for the same model.
 func modelsAtDefaultPrices(prices []Price) map[string]bool {
-	defaults := make(map[[2]string]Price, len(defaultPrices))
-	for _, price := range defaultPrices {
+	defaults := make(map[[2]string]Price, len(desktopDefaultPrices))
+	for _, price := range desktopDefaultPrices {
 		defaults[[2]string{price.Tool, price.Model}] = price
 	}
 	models := make(map[string]bool)

@@ -1,0 +1,26 @@
+{
+  "RT_GROUP_ICON": {
+    "#1": {
+      "0000": [
+        "../../../Assets.xcassets/AppIcon.appiconset/icon_16x16.png",
+        "../../../Assets.xcassets/AppIcon.appiconset/icon_32x32.png",
+        "../../../Assets.xcassets/AppIcon.appiconset/icon_128x128.png",
+        "../../../Assets.xcassets/AppIcon.appiconset/icon_256x256.png"
+      ]
+    }
+  },
+  "RT_MANIFEST": { "#1": { "0000": "TokenScope.manifest" } },
+  "RT_VERSION": {
+    "#1": {
+      "0000": {
+        "info": {
+          "0409": {
+            "FileDescription": "TokenScope",
+            "OriginalFilename": "TokenScope.exe",
+            "ProductName": "TokenScope"
+          }
+        }
+      }
+    }
+  }
+}

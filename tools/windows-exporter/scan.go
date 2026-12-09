@@ -30,8 +30,8 @@ const (
 	kindOpenClaw
 	kindZCode
 	kindHermes
-	kindMiniMax // a MiniMax Code data folder (~/.minimax), or its runtime-state.sqlite
-	kindKimi    // a Kimi Code home (`sessions/`): the CLI's or the desktop app's
+	kindKimi    // 8 in the Windows desktop app's saved custom locations
+	kindMiniMax // 9 in the Windows desktop app's saved custom locations
 	// The Windows app saves the sources a user adds with these values: add new kinds at the end.
 )
 
@@ -55,12 +55,14 @@ type options struct {
 	account string
 	prices  []Price
 	readLog func(string, func([]byte)) error
+	// Desktop scans retain native history IDs across incremental scans. The standalone
+	// exporter uses the Mac adapters' request IDs for portable backups.
+	desktop *desktopScanState
 }
 
-// defaultLocations lists where each tool keeps its usage on this OS. Missing ones are reported as
-// "not found" and skipped.
-func defaultLocations() []Location {
-	home, _ := os.UserHomeDir()
+type desktopScanState struct{ miniMaxIDs map[string]string }
+
+func commonLocations(home string) []Location {
 	var locations []Location
 
 	claudeConfig := filepath.Join(home, ".claude")
@@ -99,6 +101,12 @@ func defaultLocations() []Location {
 		locations = append(locations, Location{"Antigravity", kindAntigravity, path})
 	}
 
+	return locations
+}
+
+func defaultLocations() []Location {
+	home, _ := os.UserHomeDir()
+	locations := commonLocations(home)
 	// MiniMax Code: the desktop app and the mcode CLI share one data folder.
 	for _, dir := range miniMaxDataDirs(home) {
 		locations = append(locations, Location{"MiniMax Code", kindMiniMax, dir})
@@ -179,7 +187,7 @@ func collect(locations []Location, opts options) ([]Record, []LocationResult) {
 		}
 		var err error
 		switch location.Kind {
-		case kindClaude, kindCowork, kindOpenClaw, kindZCode:
+		case kindClaude, kindCowork, kindOpenClaw, kindZCode, kindKimi:
 			account := opts.account
 			parse := parseClaudeLine
 			switch location.Kind {
@@ -187,12 +195,17 @@ func collect(locations []Location, opts options) ([]Record, []LocationResult) {
 				parse = parseOpenClawLine
 			case kindZCode:
 				parse = parseZCodeLine
+			case kindKimi:
+				parse = parseKimiWireLine
+				if opts.desktop != nil {
+					parse = parseKimiLine
+				}
 			}
 			if location.Kind == kindCowork {
 				account += " · Cowork"
 			}
 			var files []string
-			files, results[i].Found, err = jsonlFiles(location, readFiles)
+			files, results[i].Found, err = jsonlFiles(location, readFiles, opts.desktop != nil)
 			for _, file := range files {
 				results[i].Files++
 				err = errors.Join(err, readLog(file, func(line []byte) {
@@ -203,7 +216,7 @@ func collect(locations []Location, opts options) ([]Record, []LocationResult) {
 			}
 		case kindCodex:
 			var files []string
-			files, results[i].Found, err = jsonlFiles(location, readFiles)
+			files, results[i].Found, err = jsonlFiles(location, readFiles, false)
 			for _, file := range files {
 				results[i].Files++
 				// The model is announced once per turn in a turn_context line; carry it forward. A
@@ -244,6 +257,18 @@ func collect(locations []Location, opts options) ([]Record, []LocationResult) {
 				}
 			}
 		case kindMiniMax:
+			if opts.desktop != nil {
+				ids := opts.desktop.miniMaxIDs
+				results[i].Files, results[i].Found, err = scanMiniMax(location.Path, opts, readFiles, readLog, ids, func(r Record) {
+					if id := ids[*r.RequestID]; id != "" {
+						delete(byKey, r.DedupeKey)
+						delete(owner, r.DedupeKey)
+						r = miniMaxWithID(r, id)
+					}
+					add(r)
+				})
+				break
+			}
 			if db, ok := miniMaxDatabase(location.Path); ok {
 				results[i].Found = true
 				// A linked data folder (~/.mavis → ~/.minimax) is the same database.
@@ -256,17 +281,6 @@ func collect(locations []Location, opts options) ([]Record, []LocationResult) {
 					results[i].Files++
 					err = readMiniMax(db, opts, add)
 				}
-			}
-		case kindKimi:
-			var files []string
-			files, results[i].Found, err = jsonlFiles(location, readFiles)
-			for _, file := range files {
-				results[i].Files++
-				err = errors.Join(err, readLog(file, func(line []byte) {
-					if r, ok := parseKimiWireLine(line, file, opts.account, opts.prices); ok {
-						add(r)
-					}
-				}))
 			}
 		}
 		results[i].Err = err
@@ -295,7 +309,7 @@ func collect(locations []Location, opts options) ([]Record, []LocationResult) {
 //   - Codex: `sessions/**/*.jsonl` plus `archived_sessions/*.jsonl`, and the `.jsonl.zst` Codex
 //     (0.173+) turns a session into once it goes cold.
 //   - Kimi Code: each agent's `wire.jsonl` under `sessions/`; the other logs there carry no usage.
-func jsonlFiles(location Location, readFiles map[string]bool) ([]string, bool, error) {
+func jsonlFiles(location Location, readFiles map[string]bool, desktop bool) ([]string, bool, error) {
 	var files []string
 	var walkErr error
 	found := false
@@ -345,7 +359,11 @@ func jsonlFiles(location Location, readFiles map[string]bool) ([]string, bool, e
 		walk(filepath.Join(location.Path, "sessions"), true, func(string) bool { return true })
 		walk(filepath.Join(location.Path, "archived_sessions"), false, func(string) bool { return true })
 	case kindKimi:
-		walk(filepath.Join(location.Path, "sessions"), true, func(path string) bool { return filepath.Base(path) == "wire.jsonl" })
+		if desktop {
+			files, found, walkErr = kimiWireLogs(location.Path)
+		} else {
+			walk(filepath.Join(location.Path, "sessions"), true, func(path string) bool { return filepath.Base(path) == "wire.jsonl" })
+		}
 	}
 	sort.Strings(files)
 	unique := files[:0]

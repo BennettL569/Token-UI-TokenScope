@@ -30,6 +30,13 @@ chmod +x "$MACOS/$APP_NAME"
 # Drop the debug map (stabs) and local symbols: they list every object file and source folder
 # by absolute path, which would publish the build machine's folder layout with the release.
 strip -S -x "$MACOS/$APP_NAME"
+# SwiftPM's default build system (Swift Build) stamps the deployment target as the SDK version too
+# (LC_BUILD_VERSION sdk 14.0), and macOS gives an app its current design (Liquid Glass on macOS 26+)
+# only when it was built with a current SDK. Stamp the SDK the binary was actually compiled against.
+SDK_VERSION="$(xcrun --sdk macosx --show-sdk-version)"
+MIN_MACOS="$(otool -l "$MACOS/$APP_NAME" | awk '/LC_BUILD_VERSION/ {found = 1} found && $1 == "minos" {print $2; exit}')"
+vtool -set-build-version macos "$MIN_MACOS" "$SDK_VERSION" -replace -output "$MACOS/$APP_NAME.stamped" "$MACOS/$APP_NAME"
+mv "$MACOS/$APP_NAME.stamped" "$MACOS/$APP_NAME"
 
 cat > "$CONTENTS/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

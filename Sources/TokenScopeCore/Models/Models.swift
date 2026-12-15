@@ -339,6 +339,103 @@ public struct AggregatedUsage: Codable, Equatable, Sendable {
         self.estimatedCost = estimatedCost
         self.requestCount = requestCount
     }
+
+    /// Counts one record into this aggregate.
+    public mutating func add(_ record: UsageRecord) {
+        inputTokens += record.inputTokens
+        outputTokens += record.outputTokens
+        cacheTokens += record.cacheTokens
+        cacheCreationTokens += record.cacheCreationTokens
+        totalTokens += record.totalTokens
+        estimatedCost += record.estimatedCost
+        requestCount += 1
+    }
+
+    /// Adds another aggregate into this one.
+    public mutating func add(_ other: AggregatedUsage) {
+        inputTokens += other.inputTokens
+        outputTokens += other.outputTokens
+        cacheTokens += other.cacheTokens
+        cacheCreationTokens += other.cacheCreationTokens
+        totalTokens += other.totalTokens
+        estimatedCost += other.estimatedCost
+        requestCount += other.requestCount
+    }
+}
+
+/// One model's usage under the active range and filters, and what each tool that called it
+/// contributed. Keyed by the model's display name (`ModelName.display`), so one model spelled
+/// differently by different tools (`anthropic/claude-opus-4.7`, `claude-opus-4-7`) is one entry.
+public struct ModelUsageBreakdown: Identifiable, Equatable, Sendable {
+    public var model: String
+    public var usage: AggregatedUsage
+    public var tools: [ToolKind: AggregatedUsage]
+    /// The names the tools logged for this model, as stored, sorted.
+    public var storedNames: [String]
+    public var id: String { model }
+
+    public init(model: String, usage: AggregatedUsage, tools: [ToolKind: AggregatedUsage], storedNames: [String]) {
+        self.model = model
+        self.usage = usage
+        self.tools = tools
+        self.storedNames = storedNames
+    }
+}
+
+/// What a share of usage is measured in. The raw value is the Models screen's saved choice
+/// (UserDefaults `TokenScopeModelShareMetric`): don't rename a case.
+public enum UsageShareMetric: String, CaseIterable, Identifiable, Sendable {
+    case tokens
+    case cost
+    case requests
+
+    public var id: String { rawValue }
+
+    public func value(of usage: AggregatedUsage) -> Double {
+        switch self {
+        case .tokens: return Double(usage.totalTokens)
+        case .cost: return NSDecimalNumber(decimal: usage.estimatedCost).doubleValue
+        case .requests: return Double(usage.requestCount)
+        }
+    }
+}
+
+/// One tool's part of a model's (or a chart slice's) usage.
+public struct ToolUsageShare: Identifiable, Equatable, Sendable {
+    public var tool: ToolKind
+    public var usage: AggregatedUsage
+    /// The tool's value in the metric, over the whole's; 0 when the whole is 0.
+    public var fraction: Double
+    public var id: ToolKind { tool }
+
+    public init(tool: ToolKind, usage: AggregatedUsage, fraction: Double) {
+        self.tool = tool
+        self.usage = usage
+        self.fraction = fraction
+    }
+}
+
+/// One slice of the model share chart: a model, or the models too small to show alone, merged.
+public struct ModelShareSlice: Identifiable, Equatable, Sendable {
+    /// The model's display name, or `ModelShare.otherSliceID`.
+    public var id: String
+    /// The models in the slice, largest first: one, or several for the merged slice.
+    public var models: [ModelUsageBreakdown]
+    public var usage: AggregatedUsage
+    public var tools: [ToolKind: AggregatedUsage]
+    /// The slice's value in the chart's metric, and its share of the chart's total.
+    public var value: Double
+    public var fraction: Double
+    public var isOther: Bool { id == ModelShare.otherSliceID }
+
+    public init(id: String, models: [ModelUsageBreakdown], usage: AggregatedUsage, tools: [ToolKind: AggregatedUsage], value: Double, fraction: Double) {
+        self.id = id
+        self.models = models
+        self.usage = usage
+        self.tools = tools
+        self.value = value
+        self.fraction = fraction
+    }
 }
 
 public struct BudgetProgressSnapshot: Identifiable, Equatable, Sendable {
@@ -368,8 +465,10 @@ public struct DashboardSnapshot: Equatable, Sendable {
     public var toolGroups: [ToolKind: AggregatedUsage]
     public var recentRecords: [UsageRecord]
     public var budgetRows: [BudgetProgressSnapshot]
+    /// Per-model usage under the same range and filters as `selected`, largest first.
+    public var modelGroups: [ModelUsageBreakdown]
 
-    public init(today: AggregatedUsage = AggregatedUsage(), week: AggregatedUsage = AggregatedUsage(), month: AggregatedUsage = AggregatedUsage(), selected: AggregatedUsage = AggregatedUsage(), all: AggregatedUsage = AggregatedUsage(), trend: [TrendBucket] = [], toolGroups: [ToolKind: AggregatedUsage] = [:], recentRecords: [UsageRecord] = [], budgetRows: [BudgetProgressSnapshot] = []) {
+    public init(today: AggregatedUsage = AggregatedUsage(), week: AggregatedUsage = AggregatedUsage(), month: AggregatedUsage = AggregatedUsage(), selected: AggregatedUsage = AggregatedUsage(), all: AggregatedUsage = AggregatedUsage(), trend: [TrendBucket] = [], toolGroups: [ToolKind: AggregatedUsage] = [:], recentRecords: [UsageRecord] = [], budgetRows: [BudgetProgressSnapshot] = [], modelGroups: [ModelUsageBreakdown] = []) {
         self.today = today
         self.week = week
         self.month = month
@@ -379,6 +478,7 @@ public struct DashboardSnapshot: Equatable, Sendable {
         self.toolGroups = toolGroups
         self.recentRecords = recentRecords
         self.budgetRows = budgetRows
+        self.modelGroups = modelGroups
     }
 }
 

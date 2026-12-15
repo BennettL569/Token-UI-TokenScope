@@ -105,6 +105,16 @@ public enum AggregationEngine {
             .mapValues { aggregate(records: $0, range: .all, now: now, calendar: calendar) }
     }
 
+    /// Per-model usage in the range, each with what every tool that called the model contributed,
+    /// largest (by total tokens) first. Models are keyed by `ModelName.display`.
+    public static func modelBreakdown(records: [UsageRecord], range: TimeRange, customRange: CustomDateRange? = nil, now: Date = Date(), calendar: Calendar = .current) -> [ModelUsageBreakdown] {
+        var builder = ModelBreakdownBuilder()
+        for record in filteredRecords(records: records, range: range, customRange: customRange, now: now, calendar: calendar) {
+            builder.add(record)
+        }
+        return builder.build()
+    }
+
     public static func trend(records: [UsageRecord], range: TimeRange, now: Date = Date(), calendar: Calendar = .current) -> [TrendBucket] {
         trend(records: records, range: range, customRange: nil, now: now, calendar: calendar)
     }
@@ -141,5 +151,127 @@ public enum AggregationEngine {
             let agg = aggregate(records: rows, range: .all, calendar: calendar)
             return TrendBucket(label: formatter.string(from: date), inputTokens: agg.inputTokens, outputTokens: agg.outputTokens, cacheTokens: agg.cacheTokens, totalTokens: agg.totalTokens)
         }
+    }
+}
+
+/// Accumulates records into `ModelUsageBreakdown`s in one pass. A stored model name is resolved to
+/// its display name once, not once per record.
+public struct ModelBreakdownBuilder: Sendable {
+    private struct Entry: Sendable {
+        var model: String
+        var usage = AggregatedUsage()
+        var tools: [ToolKind: AggregatedUsage] = [:]
+        var storedNames: [String] = []
+    }
+
+    private var indexByStoredName: [String: Int] = [:]
+    private var indexByModel: [String: Int] = [:]
+    private var entries: [Entry] = []
+
+    public init() {}
+
+    public mutating func add(_ record: UsageRecord) {
+        let index: Int
+        if let known = indexByStoredName[record.model] {
+            index = known
+        } else {
+            let model = ModelName.display(record.model)
+            if let existing = indexByModel[model] {
+                index = existing
+            } else {
+                index = entries.count
+                entries.append(Entry(model: model))
+                indexByModel[model] = index
+            }
+            entries[index].storedNames.append(record.model)
+            indexByStoredName[record.model] = index
+        }
+        entries[index].usage.add(record)
+        entries[index].tools[record.source, default: AggregatedUsage()].add(record)
+    }
+
+    /// Largest total first; equal totals by name, so the order is stable.
+    public func build() -> [ModelUsageBreakdown] {
+        entries
+            .map { ModelUsageBreakdown(model: $0.model, usage: $0.usage, tools: $0.tools, storedNames: $0.storedNames.sorted()) }
+            .sorted { lhs, rhs in
+                lhs.usage.totalTokens != rhs.usage.totalTokens ? lhs.usage.totalTokens > rhs.usage.totalTokens : lhs.model < rhs.model
+            }
+    }
+}
+
+/// Shares of usage by model, for the model statistics chart and list.
+public enum ModelShare {
+    /// The merged slice's id. It starts with a control character, so no model name equals it.
+    public static let otherSliceID = "\u{1}other"
+
+    /// The models ordered by `metric`, largest first; equal values by name.
+    public static func ranked(_ groups: [ModelUsageBreakdown], by metric: UsageShareMetric) -> [ModelUsageBreakdown] {
+        groups
+            .map { (group: $0, value: metric.value(of: $0.usage)) }
+            .sorted { $0.value != $1.value ? $0.value > $1.value : $0.group.model < $1.group.model }
+            .map(\.group)
+    }
+
+    /// The chart's slices: the models whose value in `metric` is positive, largest first, at most
+    /// `maxSlices` in all. When there are more, the largest `maxSlices - 1` keep a slice and the rest
+    /// share one merged slice (`otherSliceID`), last. Fractions are of the total of every model.
+    public static func slices(_ groups: [ModelUsageBreakdown], metric: UsageShareMetric, maxSlices: Int) -> [ModelShareSlice] {
+        let positive = ranked(groups, by: metric).filter { metric.value(of: $0.usage) > 0 }
+        let total = positive.reduce(0) { $0 + metric.value(of: $1.usage) }
+        guard total > 0, maxSlices > 0 else { return [] }
+        let ownSliceCount = positive.count <= maxSlices ? positive.count : max(0, maxSlices - 1)
+        var result = positive.prefix(ownSliceCount).map { group -> ModelShareSlice in
+            let value = metric.value(of: group.usage)
+            return ModelShareSlice(id: group.model, models: [group], usage: group.usage, tools: group.tools, value: value, fraction: value / total)
+        }
+        let rest = Array(positive.dropFirst(ownSliceCount))
+        if !rest.isEmpty {
+            var usage = AggregatedUsage()
+            var tools: [ToolKind: AggregatedUsage] = [:]
+            for group in rest {
+                usage.add(group.usage)
+                for (tool, toolUsage) in group.tools {
+                    tools[tool, default: AggregatedUsage()].add(toolUsage)
+                }
+            }
+            let value = rest.reduce(0) { $0 + metric.value(of: $1.usage) }
+            result.append(ModelShareSlice(id: otherSliceID, models: rest, usage: usage, tools: tools, value: value, fraction: value / total))
+        }
+        return result
+    }
+
+    /// The slice under `point` in a ring of `slices` drawn clockwise from 12 o'clock, as Swift Charts
+    /// draws `SectorMark`s, between `innerRadius` and `outerRadius` around `center` (view coordinates,
+    /// y down). Nil in the hole, outside the ring, or when there are no slices.
+    public static func slice(at point: CGPoint, center: CGPoint, innerRadius: Double, outerRadius: Double, in slices: [ModelShareSlice]) -> ModelShareSlice? {
+        let dx = Double(point.x - center.x)
+        let dy = Double(point.y - center.y)
+        let distance = (dx * dx + dy * dy).squareRoot()
+        guard !slices.isEmpty, distance >= innerRadius, distance <= outerRadius else { return nil }
+        // 0 at 12 o'clock, growing clockwise (y grows downwards).
+        var angle = atan2(dx, -dy)
+        if angle < 0 { angle += 2 * Double.pi }
+        let position = angle / (2 * Double.pi)
+        var end = 0.0
+        for slice in slices {
+            end += slice.fraction
+            if position < end { return slice }
+        }
+        return slices.last
+    }
+
+    /// Each tool's part of `tools` in `metric`, largest first (ties in `ToolKind` order); tools with
+    /// no value in the metric are left out.
+    public static func toolShares(_ tools: [ToolKind: AggregatedUsage], metric: UsageShareMetric) -> [ToolUsageShare] {
+        let total = tools.values.reduce(0) { $0 + metric.value(of: $1) }
+        guard total > 0 else { return [] }
+        let order = Dictionary(uniqueKeysWithValues: ToolKind.allCases.enumerated().map { ($0.element, $0.offset) })
+        return tools
+            .filter { metric.value(of: $0.value) > 0 }
+            .map { ToolUsageShare(tool: $0.key, usage: $0.value, fraction: metric.value(of: $0.value) / total) }
+            .sorted { lhs, rhs in
+                lhs.fraction != rhs.fraction ? lhs.fraction > rhs.fraction : (order[lhs.tool] ?? 0) < (order[rhs.tool] ?? 0)
+            }
     }
 }

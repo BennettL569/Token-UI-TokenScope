@@ -47,10 +47,7 @@ struct DashboardView: View {
                         ToolDistributionView(
                             groups: store.dashboardSnapshot.toolGroups,
                             activeFilterSummary: activeFilterSummary,
-                            onClearFilter: activeFilterSummary == nil ? nil : {
-                                store.searchText = ""
-                                store.selectedTool = nil
-                            }
+                            onClearFilter: activeFilterSummary == nil ? nil : { store.clearSearchAndToolFilter() }
                         )
                         .frame(minWidth: 340, idealWidth: 384, maxWidth: 424)
 
@@ -68,20 +65,8 @@ struct DashboardView: View {
         .scrollIndicators(.automatic)
     }
 
-    /// Describes the active search / tool filter (the dimensions that filter the tool distribution,
-    /// `selected`-range and request cards), or `nil` when neither is set. Used to explain an empty
-    /// tool distribution as "filtered out" rather than "no data", and to offer a one-click clear.
     private var activeFilterSummary: String? {
-        var parts: [String] = []
-        if !store.searchText.isEmpty {
-            parts.append(lang.select("search “\(store.searchText)”", "搜索 “\(store.searchText)”"))
-        }
-        if let tool = store.selectedTool {
-            parts.append(lang.select("tool \(tool.rawValue)", "工具 \(tool.rawValue)"))
-        }
-        guard !parts.isEmpty else { return nil }
-        let joined = parts.joined(separator: lang.select(", ", "，"))
-        return lang.select("Current filter: \(joined)", "当前筛选：\(joined)")
+        store.activeFilterSummary(lang)
     }
 
     private var metricsSection: some View {
@@ -457,5 +442,30 @@ struct RangeFilterBar: View {
             )
         )
         .animation(reduceMotion ? ScopeMotion.reducedFade : ScopeMotion.easeOut(duration: 0.15), value: searchFocused)
+    }
+}
+
+extension UsageStore {
+    /// Describes the active search / tool filter (the dimensions that filter the tool distribution,
+    /// the model statistics, the `selected`-range and request cards), or `nil` when neither is set.
+    /// Used to explain an empty view as "filtered out" rather than "no data", and to offer a
+    /// one-click clear.
+    func activeFilterSummary(_ lang: AppLanguage) -> String? {
+        var parts: [String] = []
+        if !searchText.isEmpty {
+            parts.append(lang.select("search “\(searchText)”", "搜索 “\(searchText)”"))
+        }
+        if let tool = selectedTool {
+            parts.append(lang.select("tool \(tool.rawValue)", "工具 \(tool.rawValue)"))
+        }
+        guard !parts.isEmpty else { return nil }
+        let joined = parts.joined(separator: lang.select(", ", "，"))
+        return lang.select("Current filter: \(joined)", "当前筛选：\(joined)")
+    }
+
+    /// Clears the search and tool filter.
+    func clearSearchAndToolFilter() {
+        searchText = ""
+        selectedTool = nil
     }
 }

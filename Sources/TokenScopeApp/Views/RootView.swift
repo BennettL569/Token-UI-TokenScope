@@ -12,6 +12,7 @@ struct RootView: View {
 
     enum Section: String, CaseIterable, Identifiable {
         case dashboard = "Dashboard"
+        case models = "Models"
         case details = "Usage 明细"
         case sources = "Data Sources"
         case accounts = "Accounts"
@@ -26,6 +27,7 @@ struct RootView: View {
         func displayName(_ language: AppLanguage) -> String {
             switch self {
             case .dashboard: return language.select("Dashboard", "仪表盘")
+            case .models: return language.select("Models", "模型统计")
             case .details: return language.select("Usage", "用量明细")
             case .sources: return language.select("Data Sources", "数据源")
             case .accounts: return language.select("Accounts", "账号")
@@ -39,7 +41,7 @@ struct RootView: View {
         }
     }
 
-    private static let overviewSections: [Section] = [.dashboard, .details]
+    private static let overviewSections: [Section] = [.dashboard, .models, .details]
     private static let configurationSections: [Section] = [.sources, .accounts, .pricing, .budgets]
     private static let systemSections: [Section] = [.export, .sync, .settings, .widgets]
 
@@ -151,6 +153,7 @@ struct RootView: View {
     @ViewBuilder private var selectedView: some View {
         switch selection {
         case .dashboard: DashboardView()
+        case .models: ModelStatsView()
         case .details: UsageDetailView()
         case .sources: DataSourcesView()
         case .accounts: AccountsView()
@@ -166,6 +169,7 @@ struct RootView: View {
     private func icon(for section: Section) -> String {
         switch section {
         case .dashboard: "gauge.with.dots.needle.50percent"
+        case .models: "chart.pie"
         case .details: "tablecells"
         case .sources: "externaldrive.connected.to.line.below"
         case .accounts: "person.crop.circle"

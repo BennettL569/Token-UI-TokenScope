@@ -242,6 +242,41 @@ extension View {
     }
 }
 
+// MARK: - Hover Readout Surface
+
+/// The floating card a chart shows under the pointer: Liquid Glass on macOS 26+, regular material
+/// with a hairline on macOS 14–15, opaque under Reduce Transparency or Increase Contrast.
+private struct HoverReadoutSurface: ViewModifier {
+    @Environment(\.scopeTheme) private var theme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: ScopeMetrics.popoverCornerRadius, style: .continuous)
+        if reduceTransparency || theme.isHighContrast {
+            content
+                .background(theme.cardFill, in: shape)
+                .overlay(shape.strokeBorder(theme.cardBorder, lineWidth: theme.isHighContrast ? 1.5 : 1))
+                .shadow(color: Color.black.opacity(theme.scheme == .dark ? 0.35 : 0.12), radius: 10, x: 0, y: 4)
+        } else if #available(macOS 26, *) {
+            content
+                .clipShape(shape)
+                .glassEffect(.regular, in: shape)
+        } else {
+            content
+                .background(.regularMaterial, in: shape)
+                .overlay(shape.strokeBorder(theme.cardBorder, lineWidth: 1))
+                .shadow(color: Color.black.opacity(theme.scheme == .dark ? 0.35 : 0.12), radius: 10, x: 0, y: 4)
+        }
+    }
+}
+
+extension View {
+    /// Draws a chart's hover readout card behind this content (see `HoverReadoutSurface`).
+    func scopeHoverReadoutSurface() -> some View {
+        modifier(HoverReadoutSurface())
+    }
+}
+
 // MARK: - Rotating Refresh / Sync Symbol
 
 /// Spins an SF Symbol strictly while work is running and stops cleanly when it ends.

@@ -138,11 +138,12 @@ public final class UsageStore: ObservableObject, @unchecked Sendable {
     /// Tracks which tools have been seen so a newly added tool (e.g. ZCode) is picked up with a
     /// cheap incremental sync on launch, instead of the heavy full rebuild a parser bump performs.
     static let knownToolsDefaultsKey = "TokenScopeKnownTools"
-    /// Bumped when `pricingCatalog` gains rows. The fresh-install seed only runs on an empty table, so
-    /// on the first launch behind a bump the catalog rows an existing table lacks are merged in
-    /// (rows the user already has are never touched). Only once, so a row deleted afterwards stays
-    /// deleted.
-    static let pricingCatalogVersion = 2
+    /// The newest catalog version (`pricingCatalogByVersion`); add a version there when the catalog gains
+    /// rows. The fresh-install seed only runs on an empty table, so on the first launch behind a new
+    /// version the rows it added are merged in when the table lacks them (rows the user already has are
+    /// never touched), and rows still at a superseded default get the corrected value. Only once per
+    /// version, so a row deleted afterwards stays deleted.
+    static let pricingCatalogVersion = pricingCatalogByVersion.map(\.version).max() ?? 0
     static let pricingCatalogVersionDefaultsKey = "TokenScopePricingCatalogVersion"
     /// Tools whose default rows `toolsSeededWhenFirstSeen` has already merged, saved right after the
     /// merge so a row deleted later in the same launch isn't merged back on the next one.
@@ -330,8 +331,10 @@ public final class UsageStore: ObservableObject, @unchecked Sendable {
         let seededTools = UserDefaults.standard.stringArray(forKey: Self.pricingSeededToolsDefaultsKey).map { Set($0) } ?? knownTools
         mergeMissingDefaultPricing(for: Self.defaultPricingForNewlySeenTools(knownTools: seededTools))
         UserDefaults.standard.set(Array(seededTools.union(currentTools)).sorted(), forKey: Self.pricingSeededToolsDefaultsKey)
-        if UserDefaults.standard.integer(forKey: Self.pricingCatalogVersionDefaultsKey) < Self.pricingCatalogVersion {
-            mergeMissingDefaultPricing(for: Self.pricingCatalog.map { (tool: $0.tool, model: $0.model) })
+        let storedCatalogVersion = UserDefaults.standard.integer(forKey: Self.pricingCatalogVersionDefaultsKey)
+        if storedCatalogVersion < Self.pricingCatalogVersion {
+            upgradeSupersededDefaultPricing()
+            mergeMissingDefaultPricing(for: Self.pricingCatalogRows(newerThan: storedCatalogVersion).map { (tool: $0.tool, model: $0.model) })
             UserDefaults.standard.set(Self.pricingCatalogVersion, forKey: Self.pricingCatalogVersionDefaultsKey)
         }
         // Records parsed before their model had a price carry the generic fallback cost; give them
@@ -424,14 +427,13 @@ public final class UsageStore: ObservableObject, @unchecked Sendable {
         }
     }
 
-    /// Models whose every row still has its default prices: re-pricing with them can't apply a price
-    /// the user set.
+    /// Models whose every row still has its default prices (current, or superseded by a correction):
+    /// re-pricing with them can't apply a price the user set.
     public static func modelsAtDefaultPrices(_ pricing: [ModelPricing]) -> Set<String> {
-        let defaults = Dictionary(defaultPricing().map { ($0.id, $0) }) { first, _ in first }
-        func same(_ a: Decimal, _ b: Decimal) -> Bool { abs(NSDecimalNumber(decimal: a).doubleValue - NSDecimalNumber(decimal: b).doubleValue) < 1e-9 }
+        let defaults = Dictionary(grouping: defaultPricing() + supersededDefaultPricing, by: \.id)
         let edited = Set(pricing.filter { row in
-            guard let base = defaults[row.id] else { return true }
-            return !(same(row.inputPerMillion, base.inputPerMillion) && same(row.outputPerMillion, base.outputPerMillion) && same(row.cachePerMillion, base.cachePerMillion))
+            guard let bases = defaults[row.id] else { return true }
+            return !bases.contains { samePrices($0, row) }
         }.map(\.model))
         return Set(pricing.map(\.model)).subtracting(edited)
     }
@@ -531,6 +533,33 @@ public final class UsageStore: ObservableObject, @unchecked Sendable {
         let allowed = Set(allow.map { key($0.tool, $0.model) })
         let missing = defaults.filter { allowed.contains(key($0.tool, $0.model)) && !known.contains(key($0.tool, $0.model)) && !pricedModels.contains($0.model) }
         return missing.isEmpty ? existing : existing + missing
+    }
+
+    /// `existing` with every row that still has a superseded default's prices set to the current default
+    /// for its tool and model. Any other row, edited or not, is kept as it is.
+    public static func pricingByUpgradingSupersededDefaults(_ existing: [ModelPricing]) -> [ModelPricing] {
+        let current = Dictionary(defaultPricing().map { ($0.id, $0) }) { first, _ in first }
+        return existing.map { row in
+            guard supersededDefaultPricing.contains(where: { $0.id == row.id && samePrices($0, row) }),
+                  let corrected = current[row.id] else { return row }
+            return corrected
+        }
+    }
+
+    static func samePrices(_ a: ModelPricing, _ b: ModelPricing) -> Bool {
+        func same(_ x: Decimal, _ y: Decimal) -> Bool { abs(NSDecimalNumber(decimal: x).doubleValue - NSDecimalNumber(decimal: y).doubleValue) < 1e-9 }
+        return same(a.inputPerMillion, b.inputPerMillion) && same(a.outputPerMillion, b.outputPerMillion) && same(a.cachePerMillion, b.cachePerMillion)
+    }
+
+    /// Sets the rows still at a superseded default to the corrected default (see
+    /// `supersededDefaultPricing`).
+    private func upgradeSupersededDefaultPricing() {
+        let upgraded = Self.pricingByUpgradingSupersededDefaults(pricing)
+        guard upgraded != pricing else { return }
+        pricing = upgraded
+        let snapshot = pricing
+        let repo = repository
+        writeQueue.async { repo.savePricing(snapshot) }
     }
 
     /// Adds default pricing rows for the allowlisted models that the persisted table is missing.
@@ -908,6 +937,7 @@ public final class UsageStore: ObservableObject, @unchecked Sendable {
         let selectedTool = input.selectedTool
         var selected = AggregatedUsage()
         var toolGroups: [ToolKind: AggregatedUsage] = [:]
+        var models = ModelBreakdownBuilder()
         var recentRecords: [UsageRecord] = []
         recentRecords.reserveCapacity(6)
         for record in records {
@@ -918,6 +948,7 @@ public final class UsageStore: ObservableObject, @unchecked Sendable {
             var group = toolGroups[record.source] ?? AggregatedUsage()
             accumulate(&group, record)
             toolGroups[record.source] = group
+            models.add(record)
             if recentRecords.count < 6 { recentRecords.append(record) }
         }
 
@@ -929,7 +960,7 @@ public final class UsageStore: ObservableObject, @unchecked Sendable {
         let budgetRows = input.budgets.map { rule in
             BudgetProgressSnapshot(rule: rule, usage: usageByBudgetPeriod[rule.period] ?? AggregatedUsage(), mode: input.budgetProgressMode)
         }
-        return DashboardSnapshot(today: base.today, week: base.week, month: base.month, selected: selected, all: base.all, trend: trend, toolGroups: toolGroups, recentRecords: recentRecords, budgetRows: budgetRows)
+        return DashboardSnapshot(today: base.today, week: base.week, month: base.month, selected: selected, all: base.all, trend: trend, toolGroups: toolGroups, recentRecords: recentRecords, budgetRows: budgetRows, modelGroups: models.build())
     }
 
     /// Computes today/week/month/all in a single pass using precomputed half-open bounds (cheap
@@ -953,13 +984,7 @@ public final class UsageStore: ObservableObject, @unchecked Sendable {
     }
 
     private static func accumulate(_ aggregate: inout AggregatedUsage, _ record: UsageRecord) {
-        aggregate.inputTokens += record.inputTokens
-        aggregate.outputTokens += record.outputTokens
-        aggregate.cacheTokens += record.cacheTokens
-        aggregate.cacheCreationTokens += record.cacheCreationTokens
-        aggregate.totalTokens += record.totalTokens
-        aggregate.estimatedCost += record.estimatedCost
-        aggregate.requestCount += 1
+        aggregate.add(record)
     }
 
     public func activeRangeContains(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> Bool {
@@ -1047,11 +1072,26 @@ public final class UsageStore: ObservableObject, @unchecked Sendable {
         basePricing + pricingCatalog
     }
 
-    /// Current models, added in pricing catalog version 1: official list prices as of 2026-11-11, USD
-    /// per million tokens (input, output, cache read), short-context / standard tier. Upgrading users
-    /// receive the rows their table lacks once (`pricingCatalogVersion`). One cache price covers cache
-    /// reads and writes; it is the read price, as reads dominate.
-    public static let pricingCatalog: [ModelPricing] = [
+    /// Current models at their official list prices when added (version 1 on 2026-11-11), USD per million
+    /// tokens (input, output, cache read), short-context / standard tier. Upgrading users receive the
+    /// rows their table lacks once per catalog version (`pricingCatalogVersion`). One cache price covers
+    /// cache reads and writes; it is the read price, as reads dominate.
+    public static let pricingCatalog: [ModelPricing] = pricingCatalogByVersion.flatMap(\.rows)
+
+    /// `pricingCatalog` by the catalog version that added each row. A bump merges only the rows newer
+    /// than the version the table last received, so a catalog row the user deleted stays deleted.
+    static let pricingCatalogByVersion: [(version: Int, rows: [ModelPricing])] = [
+        (1, pricingCatalogV1),
+        (2, pricingCatalogV2),
+        (3, pricingCatalogV3),
+    ]
+
+    /// The catalog rows added after `version` (every row for 0, a table that never received one).
+    public static func pricingCatalogRows(newerThan version: Int) -> [ModelPricing] {
+        pricingCatalogByVersion.filter { $0.version > version }.flatMap(\.rows)
+    }
+
+    private static let pricingCatalogV1: [ModelPricing] = [
         // Anthropic (platform.claude.com pricing).
         ModelPricing(tool: .claudeCode, model: "claude-fable-5-2", inputPerMillion: 8, outputPerMillion: 40, cachePerMillion: 0.2),
         ModelPricing(tool: .claudeCode, model: "claude-fable-5-1", inputPerMillion: 10, outputPerMillion: 50, cachePerMillion: 0.25),
@@ -1068,17 +1108,13 @@ public final class UsageStore: ObservableObject, @unchecked Sendable {
         ModelPricing(tool: .claudeCode, model: "claude-haiku-4-5", inputPerMillion: 1, outputPerMillion: 5, cachePerMillion: 0.1),
         ModelPricing(tool: .claudeCode, model: "claude-haiku-4-5-20251001", inputPerMillion: 1, outputPerMillion: 5, cachePerMillion: 0.1),
         ModelPricing(tool: .hermes, model: "anthropic/claude-opus-4.7", inputPerMillion: 5, outputPerMillion: 25, cachePerMillion: 0.5),
-        // OpenAI (developers.openai.com/api/docs/pricing). gpt-5.6-sol is at its standard price; a
-        // promotion lowers it to 4 / 20 / 0.4 until 2026-11-30. codex-auto-review is Codex's approval
+        // OpenAI (developers.openai.com/api/docs/pricing). codex-auto-review is Codex's approval
         // reviewer, priced as gpt-5.6-luna (what Codex uses for it with an API key). gpt-image-2's
         // output tokens are image tokens.
         ModelPricing(tool: .codeX, model: "gpt-5.6-sol", inputPerMillion: 5, outputPerMillion: 30, cachePerMillion: 0.5),
         ModelPricing(tool: .codeX, model: "gpt-5.6-terra", inputPerMillion: 2, outputPerMillion: 12, cachePerMillion: 0.2),
         ModelPricing(tool: .codeX, model: "gpt-6-astra", inputPerMillion: 10, outputPerMillion: 50, cachePerMillion: 1),
         ModelPricing(tool: .codeX, model: "gpt-6.1-sol", inputPerMillion: 2, outputPerMillion: 10, cachePerMillion: 0.1),
-        // Catalog version 2 (2026-12-04): GPT-6.2, standard short-context prices.
-        ModelPricing(tool: .codeX, model: "gpt-6.2-astra", inputPerMillion: 8, outputPerMillion: 40, cachePerMillion: 0.4),
-        ModelPricing(tool: .codeX, model: "gpt-6.2-sol", inputPerMillion: 2, outputPerMillion: 10, cachePerMillion: 0.1),
         ModelPricing(tool: .codeX, model: "codex-auto-review", inputPerMillion: 0.2, outputPerMillion: 1.2, cachePerMillion: 0.02),
         ModelPricing(tool: .hermes, model: "gpt-image-2", inputPerMillion: 5, outputPerMillion: 30, cachePerMillion: 1.25),
         // Zhipu (docs.z.ai pricing). glm-5-turbo has left the live page; its last listed price.
@@ -1094,15 +1130,91 @@ public final class UsageStore: ObservableObject, @unchecked Sendable {
         ModelPricing(tool: .hermes, model: "moonshotai/kimi-k2.6", inputPerMillion: 0.95, outputPerMillion: 4, cachePerMillion: 0.16),
     ]
 
-    private static let basePricing: [ModelPricing] = [
-        ModelPricing(tool: .claudeCode, model: "claude-sonnet-4.5", inputPerMillion: 3, outputPerMillion: 15, cachePerMillion: 0.3),
-        ModelPricing(tool: .claudeCode, model: "claude-opus-4.1", inputPerMillion: 15, outputPerMillion: 75, cachePerMillion: 1.5),
+    private static let pricingCatalogV2: [ModelPricing] = [
+        // Catalog version 2 (2026-12-04): GPT-6.2, standard short-context prices.
+        ModelPricing(tool: .codeX, model: "gpt-6.2-astra", inputPerMillion: 8, outputPerMillion: 40, cachePerMillion: 0.4),
+        ModelPricing(tool: .codeX, model: "gpt-6.2-sol", inputPerMillion: 2, outputPerMillion: 10, cachePerMillion: 0.1),
+    ]
+
+    private static let pricingCatalogV3: [ModelPricing] = [
+        // Catalog version 3 (2026-12-15): models released since, and models tools log that had no row,
+        // each checked on the provider's own price page: standard tier, shortest context tier, peak
+        // hours, cache = cache-hit read price.
+        // OpenAI: GPT-6.3 Astra (2026-12-11; same price as GPT-6.2 Astra), and the GPT-6 models Codex
+        // offers. gpt-6-cyber is Trusted Access only.
+        ModelPricing(tool: .codeX, model: "gpt-6.3-astra", inputPerMillion: 8, outputPerMillion: 40, cachePerMillion: 0.4),
+        ModelPricing(tool: .codeX, model: "gpt-6.1-terra", inputPerMillion: 1, outputPerMillion: 5, cachePerMillion: 0.05),
+        ModelPricing(tool: .codeX, model: "gpt-6-sol", inputPerMillion: 2, outputPerMillion: 10, cachePerMillion: 0.2),
+        ModelPricing(tool: .codeX, model: "gpt-6-luna", inputPerMillion: 0.1, outputPerMillion: 0.5, cachePerMillion: 0.01),
+        ModelPricing(tool: .codeX, model: "gpt-6-cyber", inputPerMillion: 20, outputPerMillion: 100, cachePerMillion: 2),
+        // Anthropic: Claude Mythos (verified organizations only; 5.2 launched with Fable 5.2), Opus 4.5
+        // (retiring 2027-01-22) and the dated ids older Claude Code versions logged for Opus 4.1 and 4.
+        ModelPricing(tool: .claudeCode, model: "claude-mythos-5-2", inputPerMillion: 8, outputPerMillion: 40, cachePerMillion: 0.2),
+        ModelPricing(tool: .claudeCode, model: "claude-mythos-5-1", inputPerMillion: 10, outputPerMillion: 50, cachePerMillion: 0.25),
+        ModelPricing(tool: .claudeCode, model: "claude-mythos-5", inputPerMillion: 10, outputPerMillion: 50, cachePerMillion: 1),
+        ModelPricing(tool: .claudeCode, model: "claude-opus-4-5", inputPerMillion: 5, outputPerMillion: 25, cachePerMillion: 0.5),
+        ModelPricing(tool: .claudeCode, model: "claude-opus-4-5-20251101", inputPerMillion: 5, outputPerMillion: 25, cachePerMillion: 0.5),
+        ModelPricing(tool: .claudeCode, model: "claude-opus-4-1-20250805", inputPerMillion: 15, outputPerMillion: 75, cachePerMillion: 1.5),
+        ModelPricing(tool: .claudeCode, model: "claude-opus-4-20250514", inputPerMillion: 15, outputPerMillion: 75, cachePerMillion: 1.5),
+        // Alibaba Qwen (Model Studio, international deployment): one input tier up to 1M tokens; the
+        // cache price is the implicit cache hit, which these models price below the usual 20%.
+        // qwen4-35b-a3b-balanced is a local quantized build of the open Qwen4-35B-A3B, priced as it.
+        ModelPricing(tool: .openCode, model: "qwen4-max", inputPerMillion: 1.5, outputPerMillion: 4.5, cachePerMillion: 0.075),
+        ModelPricing(tool: .openCode, model: "qwen4-35b-a3b", inputPerMillion: 0.06, outputPerMillion: 0.36, cachePerMillion: 0.003),
+        ModelPricing(tool: .openCode, model: "qwen4-35b-a3b-balanced", inputPerMillion: 0.06, outputPerMillion: 0.36, cachePerMillion: 0.003),
+        ModelPricing(tool: .openCode, model: "qwen3.8-max", inputPerMillion: 2, outputPerMillion: 6, cachePerMillion: 0.25),
+        ModelPricing(tool: .openCode, model: "qwen3.8-flash", inputPerMillion: 0.15, outputPerMillion: 0.47, cachePerMillion: 0.016),
+        // Zhipu (docs.z.ai): GLM-5.4 (2026-12-02; same price as GLM-5.3) and the GLM-5.3 Flash tiers.
+        ModelPricing(tool: .openCode, model: "glm-5.4", inputPerMillion: 1.4, outputPerMillion: 4.4, cachePerMillion: 0.26),
+        ModelPricing(tool: .openCode, model: "glm-5.3-flash", inputPerMillion: 0.15, outputPerMillion: 0.5, cachePerMillion: 0.03),
+        ModelPricing(tool: .openCode, model: "glm-5.3-flashx", inputPerMillion: 0.37, outputPerMillion: 1.25, cachePerMillion: 0.075),
+        // DeepSeek: the dated snapshot ids Alibaba Model Studio and gateways serve deepseek-flash under
+        // (…-1017 until 2026-12-14, then …-1214) and deepseek-v4-pro under (…-0813), at DeepSeek's own
+        // peak prices.
+        ModelPricing(tool: .openCode, model: "deepseek-v4.1-flash-1214", inputPerMillion: 0.3, outputPerMillion: 1.2, cachePerMillion: 0.006),
+        ModelPricing(tool: .openCode, model: "deepseek-v4.1-flash-1017", inputPerMillion: 0.3, outputPerMillion: 1.2, cachePerMillion: 0.006),
+        ModelPricing(tool: .openCode, model: "deepseek-v4-pro-0813", inputPerMillion: 1.32, outputPerMillion: 3.96, cachePerMillion: 0.044),
+        // A reseller gateway's name for Kimi K3.1 Pro, priced as it.
+        ModelPricing(tool: .openCode, model: "kimi-k3.1-pro-ad", inputPerMillion: 2, outputPerMillion: 10, cachePerMillion: 0.2),
+        // MiniMax (platform.minimax.io): M4 Highspeed (pay-as-you-go only, twice M4), and DeepSeek Flash
+        // as MiniMax Code offers it.
+        ModelPricing(tool: .miniMaxCode, model: "MiniMax-M4-Highspeed", inputPerMillion: 1.6, outputPerMillion: 6.2, cachePerMillion: 0.1),
+        ModelPricing(tool: .miniMaxCode, model: "DeepSeek-Flash", inputPerMillion: 0.3, outputPerMillion: 1.2, cachePerMillion: 0.006),
+        // Xiaomi MiMo V2.6, which replaced V2.5 (overseas USD prices).
+        ModelPricing(tool: .hermes, model: "mimo-v2.6-pro", inputPerMillion: 0.435, outputPerMillion: 0.87, cachePerMillion: 0.0036),
+        ModelPricing(tool: .hermes, model: "mimo-v2.6-flash", inputPerMillion: 0.14, outputPerMillion: 0.28, cachePerMillion: 0.0028),
+        ModelPricing(tool: .hermes, model: "mimo-v2.6-pro-ultraspeed", inputPerMillion: 4.35, outputPerMillion: 8.7, cachePerMillion: 0.036),
+        // Google: the earlier Gemini Flash models Antigravity Enterprise still offers (3.7 is billed as
+        // 3.8), at the standard price; an introductory price halves it until 2026-12-31.
+        ModelPricing(tool: .antigravity, model: "gemini-3.6-flash", inputPerMillion: 1.5, outputPerMillion: 7.5, cachePerMillion: 0.15),
+        ModelPricing(tool: .antigravity, model: "gemini-3.7-flash", inputPerMillion: 1.5, outputPerMillion: 7.5, cachePerMillion: 0.15),
+    ]
+
+    /// Default rows whose values were corrected since, at the values earlier versions seeded. A row still
+    /// at one of them was never edited by the user, so the next catalog version replaces it with the
+    /// corrected default (`pricingByUpgradingSupersededDefaults`), and `modelsAtDefaultPrices` counts it
+    /// as a default. Record costs stay as they were read. Mirrored by `supersededDefaultPrices` in
+    /// tools/windows-exporter/desktop_pricing.go.
+    static let supersededDefaultPricing: [ModelPricing] = [
         ModelPricing(tool: .codeX, model: "gpt-5.5", inputPerMillion: 5, outputPerMillion: 20, cachePerMillion: 0.5),
         ModelPricing(tool: .codeX, model: "gpt-5.4", inputPerMillion: 5, outputPerMillion: 20, cachePerMillion: 0.5),
         ModelPricing(tool: .codeX, model: "gpt-5.4-mini", inputPerMillion: 0.5, outputPerMillion: 2, cachePerMillion: 0.1),
+        ModelPricing(tool: .hermes, model: "gpt-5.5", inputPerMillion: 5, outputPerMillion: 20, cachePerMillion: 0.5),
+        ModelPricing(tool: .zCode, model: "GLM-5.2", inputPerMillion: 0.6, outputPerMillion: 2.2, cachePerMillion: 0.11),
+        ModelPricing(tool: .zCode, model: "GLM-5", inputPerMillion: 0.6, outputPerMillion: 2.2, cachePerMillion: 0.11),
+    ]
+
+    private static let basePricing: [ModelPricing] = [
+        ModelPricing(tool: .claudeCode, model: "claude-sonnet-4.5", inputPerMillion: 3, outputPerMillion: 15, cachePerMillion: 0.3),
+        ModelPricing(tool: .claudeCode, model: "claude-opus-4.1", inputPerMillion: 15, outputPerMillion: 75, cachePerMillion: 1.5),
+        // gpt-5.5, gpt-5.4 and gpt-5.4-mini at their list prices since catalog version 3 (earlier seeds
+        // had 5 / 20 / 0.5 and 0.5 / 2 / 0.1: `supersededDefaultPricing`).
+        ModelPricing(tool: .codeX, model: "gpt-5.5", inputPerMillion: 5, outputPerMillion: 30, cachePerMillion: 0.5),
+        ModelPricing(tool: .codeX, model: "gpt-5.4", inputPerMillion: 2.5, outputPerMillion: 15, cachePerMillion: 0.25),
+        ModelPricing(tool: .codeX, model: "gpt-5.4-mini", inputPerMillion: 0.75, outputPerMillion: 4.5, cachePerMillion: 0.075),
         ModelPricing(tool: .codeX, model: "gpt-5.1-codex", inputPerMillion: 5, outputPerMillion: 20, cachePerMillion: 0.5),
         ModelPricing(tool: .codeX, model: "gpt-5-mini", inputPerMillion: 0.5, outputPerMillion: 2, cachePerMillion: 0.1),
-        ModelPricing(tool: .hermes, model: "gpt-5.5", inputPerMillion: 5, outputPerMillion: 20, cachePerMillion: 0.5),
+        ModelPricing(tool: .hermes, model: "gpt-5.5", inputPerMillion: 5, outputPerMillion: 30, cachePerMillion: 0.5),
         ModelPricing(tool: .hermes, model: "claude-sonnet-4", inputPerMillion: 3, outputPerMillion: 15, cachePerMillion: 0.3),
         ModelPricing(tool: .openClaw, model: "openclaw-agent", inputPerMillion: 1, outputPerMillion: 3, cachePerMillion: 0.1),
         ModelPricing(tool: .openClaw, model: "qwen3-coder", inputPerMillion: 0.8, outputPerMillion: 2.4, cachePerMillion: 0.08),
@@ -1112,8 +1224,10 @@ public final class UsageStore: ObservableObject, @unchecked Sendable {
         ModelPricing(tool: .qoder, model: "qoder", inputPerMillion: 1, outputPerMillion: 3, cachePerMillion: 0.1),
         ModelPricing(tool: .qoder, model: "qmodel_latest", inputPerMillion: 1, outputPerMillion: 3, cachePerMillion: 0.1),
         ModelPricing(tool: .qoder, model: "claude-sonnet-4", inputPerMillion: 3, outputPerMillion: 15, cachePerMillion: 0.3),
-        ModelPricing(tool: .zCode, model: "GLM-5.2", inputPerMillion: 0.6, outputPerMillion: 2.2, cachePerMillion: 0.11),
-        ModelPricing(tool: .zCode, model: "GLM-5", inputPerMillion: 0.6, outputPerMillion: 2.2, cachePerMillion: 0.11),
+        // Z.ai list prices since catalog version 3 (earlier seeds had GLM-4.7's 0.6 / 2.2 / 0.11:
+        // `supersededDefaultPricing`).
+        ModelPricing(tool: .zCode, model: "GLM-5.2", inputPerMillion: 1.4, outputPerMillion: 4.4, cachePerMillion: 0.26),
+        ModelPricing(tool: .zCode, model: "GLM-5", inputPerMillion: 1, outputPerMillion: 3.2, cachePerMillion: 0.2),
         // DeepSeek Harness: DeepSeek's official peak prices, USD per 1M (cache-miss input / output /
         // cache-hit input); off-peak hours are half price. deepseek-v4.1-flash is deepseek-flash under
         // the name OpenAI-compatible gateways use; deepseek-v4-flash (DSH's ACP default) is a retired
@@ -1126,10 +1240,10 @@ public final class UsageStore: ObservableObject, @unchecked Sendable {
         ModelPricing(tool: .deepSeekHarness, model: "gpt-6.1-sol", inputPerMillion: 2, outputPerMillion: 10, cachePerMillion: 0.1),
         ModelPricing(tool: .deepSeekHarness, model: "glm-5.3", inputPerMillion: 1.4, outputPerMillion: 4.4, cachePerMillion: 0.26),
         // Antigravity: Google's Gemini API list prices (aistudio.google.com/docs/pricing, 2026-11-29),
-        // USD per 1M, standard tier (input / output incl. thinking / cached input). Carbon and Argon
-        // are at their standard price; an introductory price halves it until 2026-11-30. Likewise
-        // gemini-3.8-flash, introductory 0.75 / 3.75 / 0.075 until 2026-12-31. The Claude rows are
-        // Anthropic's list prices for the models Antigravity offers.
+        // USD per 1M, standard tier (input / output incl. thinking / cached input). gemini-3.8-flash is
+        // at its standard price; an introductory 0.75 / 3.75 / 0.075 applies until 2026-12-31. Argon
+        // is retired and billed as Carbon (same price). The Claude rows are Anthropic's list prices
+        // for the models Antigravity offers.
         ModelPricing(tool: .antigravity, model: "gemini-4-neon", inputPerMillion: 3, outputPerMillion: 15, cachePerMillion: 0.15),
         ModelPricing(tool: .antigravity, model: "gemini-4-carbon", inputPerMillion: 4, outputPerMillion: 20, cachePerMillion: 0.2),
         ModelPricing(tool: .antigravity, model: "gemini-4-argon", inputPerMillion: 4, outputPerMillion: 20, cachePerMillion: 0.2),

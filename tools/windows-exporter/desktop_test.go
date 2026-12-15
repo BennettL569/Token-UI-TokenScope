@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -319,5 +320,21 @@ func TestDesktopCountsKimiCodeAndMiniMaxCodeAsOneToolEach(t *testing.T) {
 	}
 	if filtered, err := overview(db, Filter{Range: "all", Source: toolKimiCode}, time.Now()); err != nil || filtered.Totals.Requests != 2 {
 		t.Errorf("the tool filter covers both: %+v %v", filtered.Totals, err)
+	}
+}
+
+func TestModelsAtDefaultPricesAcceptsSupersededDefaults(t *testing.T) {
+	prices := slices.Clone(desktopDefaultPrices)
+	i := slices.IndexFunc(prices, func(p Price) bool { return p.Tool == "CodeX" && p.Model == "gpt-5.5" })
+	if i < 0 || !modelsAtDefaultPrices(prices)["gpt-5.5"] {
+		t.Fatalf("an unedited default row counts")
+	}
+	prices[i].OutputPerMillion = 20
+	if !modelsAtDefaultPrices(prices)["gpt-5.5"] {
+		t.Errorf("a row an earlier version seeded at a since-corrected price is still a default")
+	}
+	prices[i].OutputPerMillion = 25
+	if modelsAtDefaultPrices(prices)["gpt-5.5"] {
+		t.Errorf("any other value is an edit")
 	}
 }

@@ -38,6 +38,7 @@
 		6F9CD124430921AAB1B4EB15 /* App.swift in Sources */ = {isa = PBXBuildFile; fileRef = 616FF21BFC7B4BDB1641E61C /* App.swift */; };
 		719331D241F422DF0E27441B /* SettingsViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8DEA93A9720861CD08C87428 /* SettingsViews.swift */; };
 		D0DE00000000000000000040 /* SyncView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0DE00000000000000000019 /* SyncView.swift */; };
+		D0DE00000000000000000051 /* ModelStatsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0DE00000000000000000050 /* ModelStatsView.swift */; };
 		7921D94F02A5EB8E9B616172 /* Cocoa.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6A50A6A8D04FF0C84E8E31F2 /* Cocoa.framework */; };
 		7D8F90DE5713F0EA624CEF2F /* ImportExport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F19DA2B91CBDAA8A6E0F790 /* ImportExport.swift */; };
 		7DA45125720BF47C07D390C9 /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7E643F92FDAC52D4F3F447EB /* SwiftUI.framework */; };
@@ -175,6 +176,7 @@
 		89B01FDCBB5F10BD3248598E /* WidgetKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; path = WidgetKit.framework; sourceTree = "<group>"; };
 		8DEA93A9720861CD08C87428 /* SettingsViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SettingsViews.swift; path = Sources/TokenScopeApp/Views/SettingsViews.swift; sourceTree = SOURCE_ROOT; };
 		D0DE00000000000000000019 /* SyncView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SyncView.swift; path = Sources/TokenScopeApp/Views/SyncView.swift; sourceTree = SOURCE_ROOT; };
+		D0DE00000000000000000050 /* ModelStatsView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModelStatsView.swift; path = Sources/TokenScopeApp/Views/ModelStatsView.swift; sourceTree = SOURCE_ROOT; };
 		902F0221473B6D95A807B58F /* ReadOnlySQLite.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ReadOnlySQLite.swift; path = Sources/TokenScopeCore/Adapters/ReadOnlySQLite.swift; sourceTree = SOURCE_ROOT; };
 		94CF14953188D561B711863F /* Localization.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Localization.swift; path = Sources/TokenScopeCore/Services/Localization.swift; sourceTree = SOURCE_ROOT; };
 		99A9AFA0F7ECE55B05E877A9 /* Theme.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Theme.swift; path = Sources/TokenScopeApp/Theme/Theme.swift; sourceTree = SOURCE_ROOT; };
@@ -391,6 +393,7 @@
 				A71DD59819FA65C24B03E35D /* RootView.swift */,
 				8DEA93A9720861CD08C87428 /* SettingsViews.swift */,
 				D0DE00000000000000000019 /* SyncView.swift */,
+				D0DE00000000000000000050 /* ModelStatsView.swift */,
 				64C6153403D17CCFD0408057 /* UsageViews.swift */,
 			);
 			name = TokenScopeApp;
@@ -622,6 +625,7 @@
 				C99C3EDDE734466462B50BF2 /* RootView.swift in Sources */,
 				719331D241F422DF0E27441B /* SettingsViews.swift in Sources */,
 				D0DE00000000000000000040 /* SyncView.swift in Sources */,
+				D0DE00000000000000000051 /* ModelStatsView.swift in Sources */,
 				C8EFAFFCAB520E08534B2D69 /* UsageViews.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -757,7 +761,7 @@
 				INSTALL_PATH = "$(LOCAL_LIBRARY_DIR)/Frameworks";
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks @loader_path/Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.1.23;
+				MARKETING_VERSION = 1.1.24;
 				ONLY_ACTIVE_ARCH = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = com.tokenscope.core;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -782,7 +786,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks @loader_path/../Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.1.23;
+				MARKETING_VERSION = 1.1.24;
 				ONLY_ACTIVE_ARCH = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = com.tokenscope.tests;
 				SDKROOT = macosx;
@@ -811,7 +815,7 @@
 				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright © 2026 TokenScope.";
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.1.23;
+				MARKETING_VERSION = 1.1.24;
 				ONLY_ACTIVE_ARCH = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = com.tokenscope.app;
 				PRODUCT_NAME = TokenScope;
@@ -834,7 +838,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = "Config/TokenScopeWidgets-Info.plist";
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.1.23;
+				MARKETING_VERSION = 1.1.24;
 				ONLY_ACTIVE_ARCH = YES;
 				OTHER_SWIFT_FLAGS = "$(inherited) -D WIDGET_EXTENSION_DIRECT_CORE";
 				PRODUCT_BUNDLE_IDENTIFIER = com.tokenscope.app.TokenScopeWidgetsExtension;
@@ -864,7 +868,7 @@
 				INSTALL_PATH = "$(LOCAL_LIBRARY_DIR)/Frameworks";
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks @loader_path/Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.1.23;
+				MARKETING_VERSION = 1.1.24;
 				ONLY_ACTIVE_ARCH = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = com.tokenscope.core;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -889,7 +893,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks @loader_path/../Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.1.23;
+				MARKETING_VERSION = 1.1.24;
 				ONLY_ACTIVE_ARCH = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = com.tokenscope.tests;
 				SDKROOT = macosx;
@@ -973,7 +977,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = "Config/TokenScopeWidgets-Info.plist";
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.1.23;
+				MARKETING_VERSION = 1.1.24;
 				ONLY_ACTIVE_ARCH = YES;
 				OTHER_SWIFT_FLAGS = "$(inherited) -D WIDGET_EXTENSION_DIRECT_CORE";
 				PRODUCT_BUNDLE_IDENTIFIER = com.tokenscope.app.TokenScopeWidgetsExtension;
@@ -1005,7 +1009,7 @@
 				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright © 2026 TokenScope.";
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.1.23;
+				MARKETING_VERSION = 1.1.24;
 				ONLY_ACTIVE_ARCH = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = com.tokenscope.app;
 				PRODUCT_NAME = TokenScope;

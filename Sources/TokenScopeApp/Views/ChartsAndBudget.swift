@@ -321,13 +321,10 @@ struct TrendChartView: View {
 
 private struct TrendHoverReadout: View {
     @Environment(\.appLanguage) private var lang
-    @Environment(\.scopeTheme) private var theme
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     let bucket: TrendBucket
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: ScopeMetrics.popoverCornerRadius, style: .continuous)
-        let content = VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(bucket.label)
                     .font(.caption.weight(.semibold).monospacedDigit())
@@ -360,22 +357,7 @@ private struct TrendHoverReadout: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
-
-        if reduceTransparency || theme.isHighContrast {
-            content
-                .background(theme.cardFill, in: shape)
-                .overlay(shape.strokeBorder(theme.cardBorder, lineWidth: theme.isHighContrast ? 1.5 : 1))
-                .shadow(color: Color.black.opacity(theme.scheme == .dark ? 0.35 : 0.12), radius: 10, x: 0, y: 4)
-        } else if #available(macOS 26, *) {
-            content
-                .clipShape(shape)
-                .glassEffect(.regular, in: shape)
-        } else {
-            content
-                .background(.regularMaterial, in: shape)
-                .overlay(shape.strokeBorder(theme.cardBorder, lineWidth: 1))
-                .shadow(color: Color.black.opacity(theme.scheme == .dark ? 0.35 : 0.12), radius: 10, x: 0, y: 4)
-        }
+        .scopeHoverReadoutSurface()
     }
 
     private func readoutRow(label: String, value: Int, color: Color) -> some View {

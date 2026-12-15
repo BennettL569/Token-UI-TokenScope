@@ -46,19 +46,34 @@ func repriceFallback(r Record, prices []Price) float64 {
 	return r.EstimatedCost
 }
 
+// supersededDefaultPrices mirrors `UsageStore.supersededDefaultPricing`: default
+// rows whose values were corrected since, at the values earlier versions shipped.
+// A saved table may still hold them, and a row at one was not edited either.
+var supersededDefaultPrices = []Price{
+	{"CodeX", "gpt-5.5", 5, 20, 0.5},
+	{"CodeX", "gpt-5.4", 5, 20, 0.5},
+	{"CodeX", "gpt-5.4-mini", 0.5, 2, 0.1},
+	{"Hermes", "gpt-5.5", 5, 20, 0.5},
+	{"ZCode", "GLM-5.2", 0.6, 2.2, 0.11},
+	{"ZCode", "GLM-5", 0.6, 2.2, 0.11},
+}
+
 // An edited row under any tool excludes the model because pricing can fall
-// back to another tool's row for the same model.
+// back to another tool's row for the same model. A row at a current or a
+// superseded default is unedited.
 func modelsAtDefaultPrices(prices []Price) map[string]bool {
-	defaults := make(map[[2]string]Price, len(desktopDefaultPrices))
-	for _, price := range desktopDefaultPrices {
-		defaults[[2]string{price.Tool, price.Model}] = price
+	defaults := make(map[[2]string][]Price, len(desktopDefaultPrices))
+	for _, price := range append(slices.Clone(desktopDefaultPrices), supersededDefaultPrices...) {
+		key := [2]string{price.Tool, price.Model}
+		defaults[key] = append(defaults[key], price)
 	}
 	models := make(map[string]bool)
 	for _, price := range prices {
-		base, ok := defaults[[2]string{price.Tool, price.Model}]
-		unchanged := ok && math.Abs(price.InputPerMillion-base.InputPerMillion) < 1e-9 &&
-			math.Abs(price.OutputPerMillion-base.OutputPerMillion) < 1e-9 &&
-			math.Abs(price.CachePerMillion-base.CachePerMillion) < 1e-9
+		unchanged := slices.ContainsFunc(defaults[[2]string{price.Tool, price.Model}], func(base Price) bool {
+			return math.Abs(price.InputPerMillion-base.InputPerMillion) < 1e-9 &&
+				math.Abs(price.OutputPerMillion-base.OutputPerMillion) < 1e-9 &&
+				math.Abs(price.CachePerMillion-base.CachePerMillion) < 1e-9
+		})
 		if eligible, seen := models[price.Model]; !seen || eligible {
 			models[price.Model] = unchanged
 		}

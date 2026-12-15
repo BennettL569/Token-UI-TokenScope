@@ -833,7 +833,7 @@ func TestDefaultPricesCoverTheNewToolsAndNotQoderCN(t *testing.T) {
 	for _, p := range defaultPrices {
 		tools[p.Tool]++
 	}
-	if tools["QoderCN"] != 0 || tools["MiniMaxCode"] != 10 || tools["KimiCode"] != 15 {
+	if tools["QoderCN"] != 0 || tools["MiniMaxCode"] != 12 || tools["KimiCode"] != 15 {
 		t.Errorf("rows per tool: %v", tools)
 	}
 	cost := estimateCost(defaultPrices, Record{Source: "KimiCode", Model: "kimi-for-coding", InputTokens: 1_000_000, OutputTokens: 1_000_000})

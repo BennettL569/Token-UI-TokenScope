@@ -87,6 +87,9 @@ struct TokenScopeCoreTestsRunner {
             ("repricingGivesFallbackPricedRecordsTheirRealPrice", { try repricingGivesFallbackPricedRecordsTheirRealPrice() }),
             ("storeRepricesFallbackRecordsAfterASnapshot", { try await storeRepricesFallbackRecordsAfterASnapshot() }),
             ("pricingCatalogHasOneRowPerToolAndModel", { try pricingCatalogHasOneRowPerToolAndModel() }),
+            ("pricingCatalogPricesTheModelsToolsLog", { try pricingCatalogPricesTheModelsToolsLog() }),
+            ("pricingCatalogVersionsMergeOnlyNewerRows", { try pricingCatalogVersionsMergeOnlyNewerRows() }),
+            ("supersededDefaultPricesAreUpgraded", { try supersededDefaultPricesAreUpgraded() }),
             ("antigravityParserReadsUsageAttemptsAndModel", { try antigravityParserReadsUsageAttemptsAndModel() }),
             ("antigravityModelNamesDropTheThinkingLevel", { try antigravityModelNamesDropTheThinkingLevel() }),
             ("antigravityAdapterReadsDesktopAndCLIConversationsIncrementally", { try await antigravityAdapterReadsDesktopAndCLIConversationsIncrementally() }),
@@ -108,6 +111,8 @@ struct TokenScopeCoreTestsRunner {
             ("miniMaxAdapterReadsRuntimeDatabaseIncrementally", { try await miniMaxAdapterReadsRuntimeDatabaseIncrementally() }),
             ("newToolsArePricedForUpgradingUsers", { try newToolsArePricedForUpgradingUsers() }),
             ("modelDisplayNamesAreUnified", { try modelDisplayNamesAreUnified() }),
+            ("modelBreakdownGroupsSpellingsAndSplitsByTool", { try modelBreakdownGroupsSpellingsAndSplitsByTool() }),
+            ("modelShareSlicesFoldTheTailIntoOther", { try modelShareSlicesFoldTheTailIntoOther() }),
             ("usageTimesAreLocal24HourTimes", { try usageTimesAreLocal24HourTimes() })
         ]
         for check in checks {
@@ -1349,6 +1354,56 @@ struct TokenScopeCoreTestsRunner {
         try expect(merged.count == UsageStore.pricingCatalog.count && merged.first == edited, "the merge adds the missing catalog rows and leaves the edited one")
     }
 
+    static func pricingCatalogPricesTheModelsToolsLog() throws {
+        // Models the tools have logged without a row (priced by the fallback until catalog version 3),
+        // and corrected defaults: input, output and cache tokens, a million each.
+        let expected: [(ToolKind, String, Double)] = [
+            (.codeX, "gpt-6.3-astra", 8 + 40 + 0.4),
+            (.codeX, "gpt-5.5", 5 + 30 + 0.5),
+            (.openCode, "qwen4-max", 1.5 + 4.5 + 0.075),
+            (.openCode, "glm-5.4", 1.4 + 4.4 + 0.26),
+            (.openCode, "deepseek-v4.1-flash-1017", 0.3 + 1.2 + 0.006),
+            (.claudeCode, "claude-opus-4-1-20250805", 15 + 75 + 1.5),
+            (.miniMaxCode, "MiniMax-M4-Highspeed", 1.6 + 6.2 + 0.1),
+            (.zCode, "GLM-5.2", 1.4 + 4.4 + 0.26),
+        ]
+        for (tool, model, cost) in expected {
+            let record = UsageRecord(source: tool, accountId: "a", apiKeyHash: "k", model: model, timestamp: Date(), inputTokens: 1_000_000, outputTokens: 1_000_000, cacheTokens: 1_000_000, rawSource: "r")
+            try expect(PricingEngine.matchingPricing(for: record, in: UsageStore.defaultPricing()) != nil, "\(model) has a default row")
+            let estimate = NSDecimalNumber(decimal: PricingEngine.estimate(record: record, pricing: UsageStore.defaultPricing())).doubleValue
+            try expect(abs(estimate - cost) < 1e-9, "\(model) is priced at its list price: \(estimate)")
+        }
+    }
+
+    static func pricingCatalogVersionsMergeOnlyNewerRows() throws {
+        // A table that received version 2 gets only the version 3 rows: a v1/v2 row the user deleted
+        // stays deleted. A table that never received the catalog gets all of it.
+        try expect(UsageStore.pricingCatalogRows(newerThan: 0).count == UsageStore.pricingCatalog.count, "version 0 receives the whole catalog")
+        let v3 = UsageStore.pricingCatalogRows(newerThan: 2)
+        try expect(v3.contains { $0.model == "gpt-6.3-astra" } && !v3.contains { $0.model == "gpt-6.2-sol" || $0.model == "claude-haiku-5-5" }, "only the rows added after version 2")
+        try expect(UsageStore.pricingCatalogRows(newerThan: 1).contains { $0.model == "gpt-6.2-sol" }, "version 1 also receives version 2")
+        try expect(UsageStore.pricingCatalogRows(newerThan: 3).isEmpty, "nothing after the newest version")
+        let deleted = UsageStore.defaultPricing().filter { $0.model != "claude-haiku-5-5" && !v3.contains($0) }
+        let merged = UsageStore.pricingByAddingMissingDefaults(v3.map { (tool: $0.tool, model: $0.model) }, to: deleted, from: UsageStore.defaultPricing())
+        try expect(!merged.contains { $0.model == "claude-haiku-5-5" } && merged.count == deleted.count + v3.count, "the deleted v1 row isn't merged back")
+    }
+
+    static func supersededDefaultPricesAreUpgraded() throws {
+        // Rows still at a default an earlier version seeded get the corrected default; edited rows don't.
+        let old55 = ModelPricing(tool: .codeX, model: "gpt-5.5", inputPerMillion: 5, outputPerMillion: 20, cachePerMillion: 0.5)
+        let oldGLM = ModelPricing(tool: .zCode, model: "GLM-5", inputPerMillion: 0.6, outputPerMillion: 2.2, cachePerMillion: 0.11)
+        let edited = ModelPricing(tool: .codeX, model: "gpt-5.4", inputPerMillion: 5, outputPerMillion: 25, cachePerMillion: 0.5)
+        let other = ModelPricing(tool: .codeX, model: "my-own-model", inputPerMillion: 5, outputPerMillion: 20, cachePerMillion: 0.5)
+        let upgraded = UsageStore.pricingByUpgradingSupersededDefaults([old55, oldGLM, edited, other])
+        try expect(upgraded.map(\.id) == [old55, oldGLM, edited, other].map(\.id), "rows keep their place")
+        let defaults = Dictionary(UsageStore.defaultPricing().map { ($0.id, $0) }) { first, _ in first }
+        try expect(upgraded[0] == defaults[old55.id] && upgraded[0].outputPerMillion == 30, "gpt-5.5 gets its default, 5 / 30 / 0.5")
+        try expect(upgraded[1] == defaults[oldGLM.id] && upgraded[1].inputPerMillion == 1, "GLM-5 gets its default, 1 / 3.2 / 0.2")
+        try expect(upgraded[2] == edited && upgraded[3] == other, "an edited row and another model's row stay as they are")
+        try expect(UsageStore.pricingByUpgradingSupersededDefaults(upgraded) == upgraded, "upgrading twice changes nothing")
+        try expect(UsageStore.pricingByUpgradingSupersededDefaults(UsageStore.defaultPricing()) == UsageStore.defaultPricing(), "current defaults stay")
+    }
+
     // MARK: - Antigravity
 
     static func antigravityParserReadsUsageAttemptsAndModel() throws {
@@ -1874,6 +1929,12 @@ struct TokenScopeCoreTestsRunner {
         pricing.append(ModelPricing(tool: .codeX, model: "my-own-model", inputPerMillion: 1, outputPerMillion: 1, cachePerMillion: 1))
         let after = UsageStore.modelsAtDefaultPrices(pricing)
         try expect(!after.contains("claude-opus-5-5") && !after.contains("my-own-model") && after.contains("gpt-6-astra"), "edited and user-added rows are left out")
+        // A row an earlier version seeded at a since-corrected price is still a default.
+        let gpt55 = pricing.firstIndex { $0.tool == .codeX && $0.model == "gpt-5.5" }!
+        pricing[gpt55].outputPerMillion = 20
+        try expect(UsageStore.modelsAtDefaultPrices(pricing).contains("gpt-5.5"), "a superseded default counts as a default")
+        pricing[gpt55].outputPerMillion = 25
+        try expect(!UsageStore.modelsAtDefaultPrices(pricing).contains("gpt-5.5"), "any other value is an edit")
     }
 
     static func repricingLeavesMirroredRecordsAlone() async throws {
@@ -2424,6 +2485,97 @@ struct TokenScopeCoreTestsRunner {
         let store = UsageStore(repository: repository, widgetSummaryURL: nil)
         store.searchText = "claude-opus-4-7"
         try expect(store.filteredRecords(now: now).count == 2, "searching a display name finds every spelling")
+    }
+
+    static func modelBreakdownGroupsSpellingsAndSplitsByTool() throws {
+        let now = Date()
+        func record(_ tool: ToolKind, _ model: String, _ tokens: Int, cost: Decimal = 1, ago: TimeInterval = 0) -> UsageRecord {
+            UsageRecord(source: tool, accountId: "a", apiKeyHash: "k", model: model, timestamp: now.addingTimeInterval(-ago), inputTokens: tokens, outputTokens: 0, cacheTokens: 0, estimatedCost: cost, rawSource: "r-\(tool.rawValue)-\(model)-\(tokens)-\(ago)")
+        }
+        let records = [
+            record(.claudeCode, "claude-opus-4-7", 300),
+            record(.hermes, "anthropic/claude-opus-4.7", 100),
+            record(.claudeCode, "claude-opus-4-7", 50),
+            record(.codeX, "gpt-6.2-sol", 450, cost: 4),
+            record(.openCode, "qwen4-max", 20, ago: 40 * 86_400)
+        ]
+        let groups = AggregationEngine.modelBreakdown(records: records, range: .all, now: now)
+        try expect(groups.map(\.model) == ["claude-opus-4-7", "gpt-6.2-sol", "qwen4-max"], "largest first, one entry per display name")
+        let opus = groups[0]
+        try expect(opus.usage.totalTokens == 450 && opus.usage.requestCount == 3, "every spelling counts toward the model")
+        try expect(opus.tools[.claudeCode]?.totalTokens == 350 && opus.tools[.hermes]?.totalTokens == 100 && opus.tools.count == 2, "each tool's part is kept")
+        try expect(opus.storedNames == ["anthropic/claude-opus-4.7", "claude-opus-4-7"], "the stored names are listed once each")
+        try expect(groups[1].model == "gpt-6.2-sol" && groups[1].usage.totalTokens == opus.usage.totalTokens, "equal totals are ordered by name")
+        try expect(AggregationEngine.modelBreakdown(records: records, range: .today, now: now).map(\.model) == ["claude-opus-4-7", "gpt-6.2-sol"], "the range filters records")
+
+        let shares = ModelShare.toolShares(opus.tools, metric: .tokens)
+        try expect(shares.map(\.tool) == [.claudeCode, .hermes] && abs(shares[0].fraction - 350.0 / 450) < 1e-12, "tool shares are of the model's own total, largest first")
+        try expect(ModelShare.toolShares(opus.tools, metric: .requests).map(\.fraction).reduce(0, +) == 1, "request shares add up")
+        try expect(ModelShare.toolShares([:], metric: .tokens).isEmpty, "no tools, no shares")
+
+        // The dashboard snapshot carries the same groups under the active filters.
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("tokenscope-model-breakdown-\(UUID().uuidString).sqlite")
+        defer {
+            try? FileManager.default.removeItem(at: url)
+            try? FileManager.default.removeItem(atPath: url.path + "-wal")
+            try? FileManager.default.removeItem(atPath: url.path + "-shm")
+        }
+        let repository = PersistentUsageRepository(dbURL: url)
+        repository.upsert(records)
+        let store = UsageStore(repository: repository, widgetSummaryURL: nil)
+        store.selectedRange = .all
+        store.rebuildDashboardSnapshot(now: now)
+        try expect(store.dashboardSnapshot.modelGroups == groups, "the snapshot holds the model breakdown")
+        store.selectedTool = .hermes
+        store.rebuildDashboardSnapshot(now: now)
+        try expect(store.dashboardSnapshot.modelGroups.map(\.model) == ["claude-opus-4-7"] && store.dashboardSnapshot.modelGroups[0].usage.totalTokens == 100, "the tool filter applies")
+        store.selectedTool = nil
+        store.searchText = "qwen"
+        store.rebuildDashboardSnapshot(now: now)
+        try expect(store.dashboardSnapshot.modelGroups.map(\.model) == ["qwen4-max"], "the search applies")
+    }
+
+    static func modelShareSlicesFoldTheTailIntoOther() throws {
+        func group(_ model: String, _ tokens: Int, cost: Decimal, tools: [ToolKind: Int]) -> ModelUsageBreakdown {
+            var byTool: [ToolKind: AggregatedUsage] = [:]
+            for (tool, value) in tools { byTool[tool] = AggregatedUsage(inputTokens: value, totalTokens: value, estimatedCost: cost * Decimal(value) / Decimal(tokens), requestCount: 1) }
+            return ModelUsageBreakdown(model: model, usage: AggregatedUsage(inputTokens: tokens, totalTokens: tokens, estimatedCost: cost, requestCount: tools.count), tools: byTool, storedNames: [model])
+        }
+        let groups = [
+            group("a", 500, cost: 1, tools: [.claudeCode: 500]),
+            group("b", 200, cost: 0, tools: [.codeX: 200]),
+            group("c", 150, cost: 3, tools: [.openCode: 100, .claudeCode: 50]),
+            group("d", 100, cost: 2, tools: [.hermes: 100]),
+            group("e", 50, cost: 4, tools: [.openCode: 30, .kimiCode: 20])
+        ]
+        let all = ModelShare.slices(groups, metric: .tokens, maxSlices: 5)
+        try expect(all.map(\.id) == ["a", "b", "c", "d", "e"] && !all.contains { $0.isOther }, "as many models as slices: no merged slice")
+        try expect(abs(all.map(\.fraction).reduce(0, +) - 1) < 1e-12 && abs(all[0].fraction - 0.5) < 1e-12, "fractions are of the total")
+
+        let folded = ModelShare.slices(groups, metric: .tokens, maxSlices: 3)
+        try expect(folded.map(\.id) == ["a", "b", ModelShare.otherSliceID] && folded[2].isOther, "the largest keep a slice, the rest merge last")
+        let other = folded[2]
+        try expect(other.models.map(\.model) == ["c", "d", "e"] && other.value == 300 && abs(other.fraction - 0.3) < 1e-12, "the merged slice sums its models")
+        try expect(other.usage.totalTokens == 300 && other.usage.requestCount == 5, "the merged slice's usage is the sum")
+        try expect(other.tools[.openCode]?.totalTokens == 130 && other.tools[.claudeCode]?.totalTokens == 50 && other.tools[.hermes]?.totalTokens == 100 && other.tools[.kimiCode]?.totalTokens == 20, "the merged slice keeps each tool's part")
+
+        // Another metric reorders, and a model with no value in it gets no slice.
+        let byCost = ModelShare.slices(groups, metric: .cost, maxSlices: 7)
+        try expect(byCost.map(\.id) == ["e", "c", "d", "a"], "slices follow the metric; zero-cost models are left out")
+        try expect(abs(byCost[0].fraction - 0.4) < 1e-12, "cost fractions are of the total cost")
+        try expect(ModelShare.ranked(groups, by: .cost).map(\.model) == ["e", "c", "d", "a", "b"], "ranking keeps every model")
+        try expect(ModelShare.slices([], metric: .tokens, maxSlices: 6).isEmpty && ModelShare.slices([group("z", 0, cost: 0, tools: [:])], metric: .tokens, maxSlices: 6).isEmpty, "nothing to chart, no slices")
+        try expect(ModelShare.slices(groups, metric: .tokens, maxSlices: 1).map(\.id) == [ModelShare.otherSliceID], "one slice holds everything")
+
+        // Hit testing: clockwise from 12 o'clock — a (50%) covers the right half, b (20%) the next fifth.
+        let ring = ModelShare.slices(groups, metric: .tokens, maxSlices: 5)
+        let center = CGPoint(x: 100, y: 100)
+        func hit(_ x: Double, _ y: Double) -> String? { ModelShare.slice(at: CGPoint(x: x, y: y), center: center, innerRadius: 60, outerRadius: 100, in: ring)?.id }
+        try expect(hit(180, 100) == "a" && hit(101, 20) == "a", "3 o'clock and just past 12 are in the first slice")
+        try expect(hit(99, 180) == "b" && hit(30, 120) == "c", "the slices follow clockwise")
+        try expect(hit(99, 20) == "e", "just before 12 is the last slice")
+        try expect(hit(100, 100) == nil && hit(150, 100) == nil && hit(205, 100) == nil, "the hole and the outside hit nothing")
+        try expect(ModelShare.slice(at: CGPoint(x: 180, y: 100), center: center, innerRadius: 0, outerRadius: 100, in: []) == nil, "no slices, no hit")
     }
 
     static func usageTimesAreLocal24HourTimes() throws {

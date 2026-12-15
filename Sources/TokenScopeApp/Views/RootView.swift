@@ -83,29 +83,7 @@ struct RootView: View {
                     PageBackdropWash()
                         .scopeBackgroundExtension(reduceTransparency: reduceTransparency)
                 }
-                .toolbar {
-                ToolbarItemGroup(placement: .primaryAction) {
-                    toolbarProgressView
-
-                    Button {
-                        Task { await store.refreshAll() }
-                    } label: {
-                        Label {
-                            Text(lang.select("Refresh All", "刷新全部"))
-                        } icon: {
-                            RotatingRefreshIcon(
-                                systemName: "arrow.clockwise",
-                                isSpinning: store.isRefreshing,
-                                completionPulse: refreshCompletionPulse
-                            )
-                        }
-                        .labelStyle(.titleAndIcon)
-                    }
-                    .keyboardShortcut("r", modifiers: .command)
-                    .disabled(store.isRefreshing)
-                    .help(lang.select("Refresh all configured data sources (⌘R)", "刷新全部已配置数据源 (⌘R)"))
-                }
-            }
+                .modifier(RefreshToolbar(refresh: refreshButton, status: toolbarProgressView))
         }
         .onChange(of: selection) { _, newSelection in
             guard !reduceMotion else { return }
@@ -118,12 +96,36 @@ struct RootView: View {
         }
     }
 
+    private var refreshButton: some View {
+        Button {
+            Task { await store.refreshAll() }
+        } label: {
+            Label {
+                Text(lang.select("Refresh All", "刷新全部"))
+            } icon: {
+                RotatingRefreshIcon(
+                    systemName: "arrow.clockwise",
+                    isSpinning: store.isRefreshing,
+                    completionPulse: refreshCompletionPulse
+                )
+            }
+            .labelStyle(.titleAndIcon)
+        }
+        .keyboardShortcut("r", modifiers: .command)
+        .disabled(store.isRefreshing)
+        // The spinning icon is the only busy cue outside Reduce Motion, and VoiceOver can't see it.
+        .accessibilityValue(store.isRefreshing ? lang.select("Refreshing", "正在刷新") : "")
+        .help(lang.select("Refresh all configured data sources (⌘R)", "刷新全部已配置数据源 (⌘R)"))
+    }
+
     @ViewBuilder
     private var toolbarProgressView: some View {
         let isVisible = store.isRefreshing || !store.refreshProgress.isEmpty
         HStack(spacing: 6) {
             if isVisible {
-                if store.isRefreshing {
+                // The button's icon spins while refreshing; under Reduce Motion it stands still,
+                // so a spinner shows the work instead.
+                if store.isRefreshing && reduceMotion {
                     ProgressView()
                         .controlSize(.small)
                 }
@@ -133,7 +135,7 @@ struct RootView: View {
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
                         .lineLimit(1)
-                        .frame(maxWidth: 260, alignment: .trailing)
+                        .frame(maxWidth: 260, alignment: .leading)
                 }
             }
         }
@@ -179,6 +181,36 @@ struct RootView: View {
         case .sync: "arrow.triangle.2.circlepath.icloud"
         case .settings: "gearshape"
         case .widgets: "rectangle.grid.2x2"
+        }
+    }
+}
+
+/// The toolbar's Refresh All button, followed by the sync status. macOS puts primary actions at
+/// the toolbar's leading edge, so the status comes after the button: before it, the text sat
+/// against the sidebar, and an empty status still pushed the button along. On macOS 26 the
+/// toolbar also puts the items of a placement into one Liquid Glass capsule, which squeezed the
+/// text against the capsule's edge as if it were part of the button, so there the status gets no
+/// glass and the standard gap between toolbar groups. The check is on a view because an
+/// `if #available` inside a toolbar builder needs macOS 14.5 to erase the macOS 26 types.
+private struct RefreshToolbar<Refresh: View, Status: View>: ViewModifier {
+    let refresh: Refresh
+    let status: Status
+
+    func body(content: Content) -> some View {
+        if #available(macOS 26, *) {
+            content.toolbar {
+                ToolbarItem(placement: .primaryAction) { refresh }
+                ToolbarSpacer(.fixed, placement: .primaryAction)
+                ToolbarItem(placement: .primaryAction) { status }
+                    .sharedBackgroundVisibility(.hidden)
+            }
+        } else {
+            content.toolbar {
+                ToolbarItemGroup(placement: .primaryAction) {
+                    refresh
+                    status
+                }
+            }
         }
     }
 }

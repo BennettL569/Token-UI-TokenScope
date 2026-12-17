@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -19,14 +20,52 @@ import (
 // Keep display names in the desktop view. The original model is also used for
 // request identity, pricing and synchronization, including in existing databases.
 func init() {
-	sqlite.MustRegisterDeterministicScalarFunction("tokenscope_model_name", 2, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+	sqlite.MustRegisterDeterministicScalarFunction("tokenscope_model_search", 2, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
 		source, _ := args[0].(string)
 		model, ok := args[1].(string)
 		if !ok {
 			return args[1], nil
 		}
-		return desktopModelName(source, model), nil
+		// Usage records retain the desktop client's friendly names. Also match
+		// the cross-tool spelling shown on Models, even for imported history.
+		return desktopModelName(source, model) + "\n" + modelStatsName(model), nil
 	})
+}
+
+var (
+	claudeSnapshot = regexp.MustCompile(`-[0-9]{8}$`)
+	kimiVersion    = regexp.MustCompile(`^k[0-9]+(d[0-9]+)*$`)
+)
+
+// Match ModelName.display on macOS, regardless of which tool logged the ID.
+func modelStatsName(raw string) string {
+	name := strings.ToLower(strings.TrimSpace(raw))
+	if name == "" {
+		return raw
+	}
+	if i := strings.LastIndexByte(name, '/'); i >= 0 && i < len(name)-1 {
+		name = name[i+1:]
+	}
+	if strings.HasPrefix(name, "claude-") {
+		name = strings.ReplaceAll(name, ".", "-")
+		if strings.Count(name, "-") > 1 {
+			name = claudeSnapshot.ReplaceAllString(name, "")
+		}
+		return name
+	}
+	if strings.HasPrefix(name, "k") {
+		parts := strings.Split(name, "-")
+		i := 0
+		if parts[0] == "kimi" {
+			i++
+		}
+		if i < len(parts) && kimiVersion.MatchString(parts[i]) {
+			parts[i] = strings.ReplaceAll(parts[i], "d", ".")
+			tail := slices.DeleteFunc(parts[i+1:], func(s string) bool { return s == "agent" })
+			return strings.Join(parts[:i+1+len(tail)], "-")
+		}
+	}
+	return name
 }
 
 func desktopModelName(source, model string) string {
@@ -80,6 +119,7 @@ func desktopModelName(source, model string) string {
 var miniMaxDisplayIDs = []string{
 	"MiniMax-M2", "MiniMax-M2.1", "MiniMax-M2.1-highspeed", "MiniMax-M2.5", "MiniMax-M2.5-highspeed",
 	"MiniMax-M2.7", "MiniMax-M2.7-highspeed", "MiniMax-M3", "MiniMax-M3.1-Flash", "MiniMax-M3.1-Flash-Preview", "MiniMax-M4",
+	"MiniMax-M4-Highspeed",
 }
 
 var kimiDisplayNames = sync.OnceValue(func() map[string]string {

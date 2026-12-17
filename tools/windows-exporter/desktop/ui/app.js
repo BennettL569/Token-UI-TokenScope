@@ -2,6 +2,7 @@
 const $ = (id) => document.getElementById(id);
 const icons = {
   overview: 0xe80f,
+  models: 0xeb05,
   records: 0xe8a5,
   sources: 0xe8b7,
   budgets: 0xe9d9,
@@ -15,6 +16,7 @@ const icons = {
 };
 const names = {
   overview: ['用量总览', 'Overview'],
+  models: ['模型统计', 'Models'],
   records: ['用量明细', 'Usage records'],
   sources: ['数据源', 'Data sources'],
   budgets: ['预算', 'Budgets'],
@@ -108,15 +110,43 @@ async function task(fn) {
     notice(t('操作失败 · ', 'Operation failed · ') + String(e?.message || e), true);
   }
 }
-function syncButton() {
-  const b = btn('', () => refresh(false), 'primary' + (scanBusy ? ' busy' : ''));
-  b.id = 'refresh-usage';
-  b.append(
-    el('span', { className: 'spin' }, icon('refresh')),
-    scanBusy ? t('正在扫描', 'Scanning') : t('刷新用量', 'Refresh usage'),
-  );
-  b.disabled = scanBusy;
-  return b;
+function refreshControls() {
+  let b = $('refresh-usage');
+  const label = t('刷新用量', 'Refresh usage');
+  if (!b) {
+    b = btn('', () => refresh(false), 'primary');
+    b.id = 'refresh-usage';
+    b.append(el('span', { className: 'spin' }, icon('refresh')), label);
+    $('actions').append(box('refresh-controls', b, el('span', { id: 'refresh-status', role: 'status' })));
+  }
+  const sync = state.SyncStatus;
+  const busy = scanBusy || sync.Running;
+  b.disabled = busy;
+  b.classList.toggle('busy', busy);
+  b.setAttribute('aria-label', busy ? t('正在刷新', 'Refreshing') : label);
+  const status = $('refresh-status');
+  const message = sync.Running ? t('正在同步', 'Syncing')
+    : scanBusy ? t('正在刷新', 'Refreshing')
+    : sync.Error ? t('同步失败', 'Sync failed')
+    : sync.Result.Completed ? t('已同步', 'Synced') : '';
+  if (status.textContent !== message) status.textContent = message;
+  status.classList.toggle('err', !busy && !!sync.Error);
+  status.title = !busy && message ? describeSync(sync) : message;
+}
+const usageView = () => ['overview', 'models', 'records'].includes(view);
+function usageSearch() {
+  return el('input', {
+    id: 'usage-search', type: 'search', value: filter.Search,
+    placeholder: t('搜索模型或工具', 'Search models or tools'),
+    'aria-label': t('搜索', 'Search'),
+    oninput: (e) => {
+      filter.Search = e.target.value;
+      page = 0;
+      clearTimeout(queryTimer);
+      ++ticket;
+      queryTimer = setTimeout(() => task(render), 180);
+    },
+  });
 }
 function timeRangePicker() {
   const labels = { today: t('今天', 'Today'), week: t('7 天', '7 days'), month: t('30 天', '30 days'), all: t('全部', 'All') };
@@ -165,6 +195,7 @@ function header() {
     overview: state.Scan.Updated
       ? t('上次扫描 · ', 'Last scan · ') + new Date(state.Scan.Updated).toLocaleString(loc())
       : t('本机 AI 工具的用量与费用', 'AI usage and cost on this device'),
+    models: t('查看每个模型的用量和各工具占比', 'Usage by model and tool'),
     records: t('按工具、模型和时间查看请求', 'Requests by tool, model and date'),
     budgets: t('按日历周期统计所有工具的用量', 'Usage across all tools by calendar period'),
     sources: t('从本地日志和数据库读取用量', 'Read usage from local logs and databases'),
@@ -181,19 +212,20 @@ function header() {
     actions.replaceChildren();
     actions.lang = document.documentElement.lang;
   }
-  if (view === 'overview' || view === 'records') {
+  if (usageView()) {
     const picker = $('range-picker') || timeRangePicker();
-    if (!picker.isConnected) actions.prepend(picker);
+    if (!picker.isConnected) actions.prepend(usageSearch(), picker);
+    if ($('usage-search').value !== filter.Search) $('usage-search').value = filter.Search;
     picker.style.setProperty('--range-index', Object.keys(ranges).indexOf(filter.Range));
-  } else $('range-picker')?.remove();
-  const refreshButton = $('refresh-usage');
-  if (view === 'settings' || view === 'webdav') refreshButton?.remove();
-  else if (!refreshButton) actions.append(syncButton());
-  else if (refreshButton.disabled !== scanBusy) refreshButton.replaceWith(syncButton());
+  } else {
+    $('range-picker')?.remove();
+    $('usage-search')?.remove();
+  }
+  if (view === 'settings' || view === 'webdav') actions.replaceChildren();
+  else refreshControls();
 }
 function navigate(id) {
   if (view !== id) {
-    filter.Search = '';
     page = 0;
     lastTrendKey = '';
     window.scrollTo(0, 0);
@@ -217,13 +249,19 @@ async function render() {
       if (current !== ticket) return;
       knownTools = o.Tools;
       showOverview(o, rows.Rows);
-    } else if (view === 'records') {
-      const [o, rows] = await Promise.all([
-        api.Overview({ ...filter, Search: '' }),
-        api.Details(filter, page),
-      ]);
+    } else if (view === 'models') {
+      const o = await api.Overview(filter);
       if (current !== ticket) return;
       knownTools = o.Tools;
+      showModels(o.ModelGroups);
+    } else if (view === 'records') {
+      const rows = await api.Details(filter, page);
+      if (current !== ticket) return;
+      if (!knownTools.length) {
+        const o = await api.Overview({ Range: 'today', Source: '', Search: '' });
+        if (current !== ticket) return;
+        knownTools = o.Tools;
+      }
       showRecords(rows);
     } else if (view === 'budgets') {
       const o = await api.Overview({ Range: 'today', Source: '', Search: '' });
@@ -240,13 +278,14 @@ async function render() {
   }
 }
 async function refresh(full) {
-  if (scanBusy) return;
+  if (scanBusy || state.SyncStatus.Running) return;
   scanBusy = true;
   header();
   notice('');
   try {
     await api.Refresh(full);
     state = await api.State();
+    knownTools = [];
     const errs = (state.Scan.Sources || []).filter((r) => r.Error);
     if (errs.length)
       notice(
@@ -254,10 +293,9 @@ async function refresh(full) {
         true,
       );
     if (
-      view === 'overview' ||
+      usageView() ||
       view === 'sources' ||
-      (view === 'budgets' && !document.querySelector('form[data-edited]')) ||
-      (view === 'records' && document.activeElement?.type !== 'search')
+      (view === 'budgets' && !document.querySelector('form[data-edited]'))
     )
       await render();
   } finally {
@@ -453,29 +491,8 @@ function table(rows, brief) {
   );
 }
 function showRecords(result) {
-  const search = el('input', {
-    type: 'search',
-    value: filter.Search,
-    placeholder: t('搜索模型或工具', 'Search models or tools'),
-    'aria-label': t('搜索', 'Search'),
-    oninput: (e) => {
-      filter.Search = e.target.value;
-      page = 0;
-      clearTimeout(queryTimer);
-      const id = ++ticket;
-      queryTimer = setTimeout(
-        () =>
-          task(async () => {
-            const r = await api.Details(filter, 0);
-            if (ticket === id) fillRecords(r);
-          }),
-        180,
-      );
-    },
-  });
   const filters = box(
     'filters',
-    search,
     sourceFilter(),
     btn(t('导出 CSV', 'Export CSV'), async () => {
       const path = await api.ExportCSV(filter);
@@ -737,6 +754,7 @@ function showSettings() {
         const n = await api.Import(restore.checked);
         if (n < 0) return;
         state = await api.State();
+        knownTools = [];
         await render();
         notice(t('已新增 ', 'Added ') + fmt(n) + t(' 条记录。', ' records.'));
       }),

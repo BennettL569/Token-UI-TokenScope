@@ -44,10 +44,11 @@ func (f Filter) predicate(now time.Time) (string, []any, error) {
 		where += " AND source=?"
 		args = append(args, f.Source)
 	}
-	if f.Search != "" {
-		where += " AND (instr(lower(model),lower(?))>0 OR instr(lower(source),lower(?))>0 OR " +
-			"(source IN ('" + toolKimiCode + "','" + toolMiniMaxCode + "') AND instr(lower(tokenscope_model_name(source,model)),lower(?))>0))"
-		args = append(args, f.Search, f.Search, f.Search)
+	if search := strings.TrimSpace(f.Search); search != "" {
+		where += ` AND (instr(lower(model),lower(?))>0 OR instr(lower(source),lower(replace(?,' ','')))>0 OR
+			instr(lower(account),lower(?))>0 OR instr(lower(key_hash),lower(?))>0 OR
+			instr(lower(tokenscope_model_search(source,model)),lower(?))>0)`
+		args = append(args, search, search, search, search, search)
 	}
 	return where, args, nil
 }
@@ -77,6 +78,12 @@ type ToolTotal struct {
 	Cost     float64
 	Requests int64
 }
+type ModelGroup struct {
+	Model       string
+	StoredNames []string
+	Usage       Totals
+	Tools       map[string]*Totals
+}
 type BudgetUsage struct {
 	Rule   Budget
 	Tokens int64
@@ -86,12 +93,13 @@ type Overview struct {
 	Totals       Totals
 	Trend        []Point
 	Distribution []ToolTotal
+	ModelGroups  []*ModelGroup
 	Tools        []string // selectable tool IDs, including supported readers with no usage yet
 	Budgets      []BudgetUsage
 }
 
 func overview(db *sql.DB, f Filter, now time.Time) (Overview, error) {
-	out := Overview{Trend: []Point{}, Distribution: []ToolTotal{}, Tools: []string{}}
+	out := Overview{Trend: []Point{}, Distribution: []ToolTotal{}, ModelGroups: []*ModelGroup{}, Tools: []string{}}
 	where, args, err := f.predicate(now)
 	if err != nil {
 		return out, err
@@ -124,12 +132,14 @@ func overview(db *sql.DB, f Filter, now time.Time) (Overview, error) {
 		}
 	}
 	sort.Strings(out.Tools)
-	rows, err = tx.Query("SELECT ts,source,input,output,cache,creation,cost FROM usage"+where+" ORDER BY ts", args...)
+	rows, err = tx.Query("SELECT ts,source,model,input,output,cache,creation,cost FROM usage"+where+" ORDER BY ts", args...)
 	if err != nil {
 		return out, err
 	}
 	defer rows.Close()
 	tools := map[string]*ToolTotal{}
+	byStoredName := map[string]*ModelGroup{}
+	byModel := map[string]*ModelGroup{}
 	buckets := map[string]int64{}
 	today := midnight(now)
 	start, end := today, today
@@ -146,9 +156,9 @@ func overview(db *sql.DB, f Filter, now time.Time) (Overview, error) {
 	}
 	for rows.Next() {
 		var ts, cost float64
-		var src string
+		var src, raw string
 		var in, output, cache, creation int64
-		if err = rows.Scan(&ts, &src, &in, &output, &cache, &creation, &cost); err != nil {
+		if err = rows.Scan(&ts, &src, &raw, &in, &output, &cache, &creation, &cost); err != nil {
 			return out, err
 		}
 		date := time.Unix(int64(ts), 0).In(now.Location())
@@ -160,6 +170,25 @@ func overview(db *sql.DB, f Filter, now time.Time) (Overview, error) {
 			end = month
 		}
 		out.Totals.add(in, output, cache, creation, cost)
+		// Resolve each stored ID just once, using the same snapshot and filters
+		// as the trend and tool totals, including records beyond the first page.
+		model := byStoredName[raw]
+		if model == nil {
+			name := modelStatsName(raw)
+			model = byModel[name]
+			if model == nil {
+				model = &ModelGroup{Model: name, Tools: map[string]*Totals{}}
+				byModel[name] = model
+				out.ModelGroups = append(out.ModelGroups, model)
+			}
+			model.StoredNames = append(model.StoredNames, raw)
+			byStoredName[raw] = model
+		}
+		model.Usage.add(in, output, cache, creation, cost)
+		if model.Tools[src] == nil {
+			model.Tools[src] = &Totals{}
+		}
+		model.Tools[src].add(in, output, cache, creation, cost)
 		total := in + output + cache
 		group := tools[src]
 		if group == nil {
@@ -174,6 +203,16 @@ func overview(db *sql.DB, f Filter, now time.Time) (Overview, error) {
 	if err = rows.Err(); err != nil {
 		return out, err
 	}
+	for _, model := range out.ModelGroups {
+		sort.Strings(model.StoredNames)
+	}
+	sort.Slice(out.ModelGroups, func(i, j int) bool {
+		a, b := out.ModelGroups[i], out.ModelGroups[j]
+		if a.Usage.Total == b.Usage.Total {
+			return a.Model < b.Model
+		}
+		return a.Usage.Total > b.Usage.Total
+	})
 	if f.Range == "today" {
 		for h := 0; h < 24; h++ {
 			label := fmt.Sprintf("%02d:00", h)

@@ -6,20 +6,23 @@ import (
 	"database/sql"
 	"math"
 	"slices"
+	"strings"
 )
 
 // Desktop history keeps MiniMax's provider-qualified IDs. Price those IDs from
 // the same defaults the standalone exporter uses for its unqualified records.
-var desktopDefaultPrices = func() []Price {
-	prices := slices.Clone(defaultPrices)
-	for _, price := range defaultPrices {
+func withMiniMaxAliases(base []Price) []Price {
+	prices := slices.Clone(base)
+	for _, price := range base {
 		if price.Tool == toolMiniMaxCode {
 			price.Model = "minimax/" + price.Model
 			prices = append(prices, price)
 		}
 	}
 	return prices
-}()
+}
+
+var desktopDefaultPrices = withMiniMaxAliases(defaultPrices)
 
 func desktopPrices(q metaReader) ([]Price, error) {
 	var prices []Price
@@ -58,6 +61,39 @@ var supersededDefaultPrices = []Price{
 	{"ZCode", "GLM-5", 0.6, 2.2, 0.11},
 }
 
+func sameRates(a, b Price) bool {
+	return math.Abs(a.InputPerMillion-b.InputPerMillion) < 1e-9 &&
+		math.Abs(a.OutputPerMillion-b.OutputPerMillion) < 1e-9 &&
+		math.Abs(a.CachePerMillion-b.CachePerMillion) < 1e-9
+}
+
+// A restored table can omit defaults intentionally. Only merge this catalog's
+// additions, and don't shadow a model already priced under a different tool.
+func upgradeDesktopPrices(saved, additions []Price) []Price {
+	prices := slices.Clone(saved)
+	for i, p := range prices {
+		if !slices.ContainsFunc(supersededDefaultPrices, func(old Price) bool {
+			return old.Tool == p.Tool && old.Model == p.Model && sameRates(old, p)
+		}) {
+			continue
+		}
+		for _, current := range desktopDefaultPrices {
+			if current.Tool == p.Tool && current.Model == p.Model {
+				prices[i] = current
+				break
+			}
+		}
+	}
+	for _, p := range additions {
+		if !slices.ContainsFunc(saved, func(row Price) bool {
+			return row.Model == p.Model || (row.Tool == p.Tool && strings.EqualFold(row.Model, p.Model))
+		}) {
+			prices = append(prices, p)
+		}
+	}
+	return prices
+}
+
 // An edited row under any tool excludes the model because pricing can fall
 // back to another tool's row for the same model. A row at a current or a
 // superseded default is unedited.
@@ -70,9 +106,7 @@ func modelsAtDefaultPrices(prices []Price) map[string]bool {
 	models := make(map[string]bool)
 	for _, price := range prices {
 		unchanged := slices.ContainsFunc(defaults[[2]string{price.Tool, price.Model}], func(base Price) bool {
-			return math.Abs(price.InputPerMillion-base.InputPerMillion) < 1e-9 &&
-				math.Abs(price.OutputPerMillion-base.OutputPerMillion) < 1e-9 &&
-				math.Abs(price.CachePerMillion-base.CachePerMillion) < 1e-9
+			return sameRates(price, base)
 		})
 		if eligible, seen := models[price.Model]; !seen || eligible {
 			models[price.Model] = unchanged
@@ -83,20 +117,43 @@ func modelsAtDefaultPrices(prices []Price) map[string]bool {
 
 func repairFallbackCosts(db *sql.DB, backupDir string) error {
 	const migration = "fallback-costs-repaired"
+	const catalogKey = "pricing-catalog-version"
+	const catalogVersion = 3
 	tx, err := db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	var done bool
-	if err = readMeta(tx, migration, &done); err != nil || done {
+	var version int
+	if err = readMeta(tx, catalogKey, &version); err != nil || version >= catalogVersion {
 		return err
 	}
-	prices, err := desktopPrices(tx)
-	if err != nil {
+	var repaired bool
+	if err = readMeta(tx, migration, &repaired); err != nil {
 		return err
+	}
+	var saved []Price
+	if err = readMeta(tx, "pricing", &saved); err != nil {
+		return err
+	}
+	additions := withMiniMaxAliases(catalogV3)
+	prices := desktopDefaultPrices
+	if saved != nil {
+		prices = upgradeDesktopPrices(saved, additions)
 	}
 	eligible := modelsAtDefaultPrices(prices)
+	if repaired {
+		// 1.1.23 already checked older models. Leave those records alone, even
+		// if a tool-reported cost happens to equal the generic fallback.
+		newModels := map[string]bool{}
+		for _, p := range additions {
+			newModels[p.Model] = eligible[p.Model]
+		}
+		for _, p := range saved {
+			delete(newModels, p.Model)
+		}
+		eligible = newModels
+	}
 	rows, err := tx.Query("SELECT dedupe,source,model,input,output,cache,cost FROM usage WHERE sync_device IS NULL")
 	if err != nil {
 		return err
@@ -131,6 +188,16 @@ func repairFallbackCosts(db *sql.DB, backupDir string) error {
 				return err
 			}
 		}
+	}
+	// Commit prices and both markers with the repairs. A failed safety
+	// snapshot leaves the original table intact and the migration retryable.
+	if saved != nil && !slices.Equal(saved, prices) {
+		if err = saveMeta(tx, "pricing", prices); err != nil {
+			return err
+		}
+	}
+	if err = saveMeta(tx, catalogKey, catalogVersion); err != nil {
+		return err
 	}
 	if err = saveMeta(tx, migration, true); err != nil {
 		return err

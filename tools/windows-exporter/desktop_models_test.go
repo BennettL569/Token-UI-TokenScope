@@ -5,10 +5,80 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestModelStatsNames(t *testing.T) {
+	for raw, want := range map[string]string{
+		" anthropic/Claude-Opus-4.7 ": "claude-opus-4-7",
+		"claude-haiku-4-5-20251001":   "claude-haiku-4-5",
+		"deepseek-v4.1-flash-1017":    "deepseek-v4.1-flash-1017",
+		"moonshotai/kimi-k2.6":        "kimi-k2.6",
+		"org/gateway/Kimi-K2.7-Code":  "kimi-k2.7-code",
+		"k3d1-agent":                  "k3.1", "k2d8-preview": "k2.8-preview",
+		"k3-agent": "k3", "kimi-code/k4d2-agent": "k4.2",
+		"k3d5-preview-agent": "k3.5-preview", "kimi-k3d1": "kimi-k3.1",
+		"gpt-5.5": "gpt-5.5", "k3d": "k3d", "k8s-model": "k8s-model", "": "",
+	} {
+		if got := modelStatsName(raw); got != want {
+			t.Errorf("%q => %q, want %q", raw, got, want)
+		}
+	}
+}
+
+func TestModelGroupsFollowUsageFilters(t *testing.T) {
+	db := testDB(t)
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	record := func(source, model, id string, days, input int) Record {
+		ts := float64(now.AddDate(0, 0, -days).Unix())
+		r := newRecord(source, "team-"+id, "key-"+id, model, ts, input, 10, 20, 7, ptr(id), "fixture")
+		r.EstimatedCost = 0.125
+		return r
+	}
+	writeLocal(t, db,
+		record(toolClaudeCode, "claude-opus-4-7", "a", 0, 70),
+		record("Hermes", "anthropic/claude-opus-4.7", "b", 0, 20),
+		record("Hermes", "anthropic/claude-opus-4.7", "c", 1, 120),
+		record(toolCodex, "gpt-6.2-sol", "d", 0, 120),
+		record(toolOpenCode, "qwen4-max", "e", 20, 700))
+	check := func(f Filter, names []string, tokens int64) []*ModelGroup {
+		t.Helper()
+		o, err := overview(db, f, now)
+		if err != nil || len(o.ModelGroups) != len(names) || o.Totals.Total != tokens {
+			t.Fatalf("%+v => %+v (%v)", f, o, err)
+		}
+		var count, sum int64
+		for i, g := range o.ModelGroups {
+			if g.Model != names[i] {
+				t.Fatalf("group %d: %s, expected %s", i, g.Model, names[i])
+			}
+			sum += g.Usage.Total
+			count += g.Usage.Requests
+		}
+		if sum != o.Totals.Total || count != o.Totals.Requests {
+			t.Fatalf("model sums %d/%d vs overview %+v", sum, count, o.Totals)
+		}
+		return o.ModelGroups
+	}
+	const opus = "claude-opus-4-7"
+	group := check(Filter{Range: "week"}, []string{opus, "gpt-6.2-sol"}, 450)[0]
+	if !slices.Equal(group.StoredNames, []string{"anthropic/claude-opus-4.7", opus}) ||
+		group.Usage != (Totals{Input: 210, Output: 30, Cache: 60, Creation: 21, Total: 300, Requests: 3, Cost: .375}) ||
+		len(group.Tools) != 2 || group.Tools["Hermes"].Total != 200 || group.Tools[toolClaudeCode].Cost != .125 {
+		t.Fatalf("unexpected breakdown: %+v", group)
+	}
+	check(Filter{Range: "today"}, []string{opus, "gpt-6.2-sol"}, 300)
+	check(Filter{Range: "all", Search: "CLAUDE-opus-4-7"}, []string{opus}, 300)
+	check(Filter{Range: "all", Search: "anthropic/"}, []string{opus}, 200)
+	check(Filter{Range: "all", Search: "Claude Code"}, []string{opus}, 100)
+	check(Filter{Range: "today", Source: "Hermes", Search: opus}, []string{opus}, 50)
+	check(Filter{Range: "all", Search: "team-e"}, []string{"qwen4-max"}, 730)
+	check(Filter{Range: "all", Search: "key-e"}, []string{"qwen4-max"}, 730)
+	check(Filter{Range: "today", Source: toolCodex, Search: opus}, nil, 0)
+}
 
 func TestDesktopModelNamesInHistory(t *testing.T) {
 	t.Setenv("APPDATA", t.TempDir())

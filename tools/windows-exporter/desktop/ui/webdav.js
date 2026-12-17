@@ -56,11 +56,11 @@ async function onWebDAVStatus() {
   if (id !== davStatusTicket) return;
   state = next;
   if (view === 'webdav') paintWebDAVStatus();
-  else if (
-    !state.SyncStatus.Running &&
-    (view === 'overview' || (view === 'records' && document.activeElement?.type !== 'search'))
-  )
-    await render();
+  else header();
+  if (!state.SyncStatus.Running) {
+    knownTools = [];
+    if (usageView()) await render();
+  }
 }
 
 async function davAction(action) {

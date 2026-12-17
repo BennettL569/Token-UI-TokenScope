@@ -18,7 +18,7 @@ type Price struct {
 // defaultPrices is `UsageStore.defaultPricing()`, the table a fresh TokenScope install starts
 // with. The Mac app prices records with its own (often edited) table, so a `pricing.json` exported
 // from it should be used whenever possible; these are only the fallback.
-var defaultPrices = []Price{
+var defaultPrices = append([]Price{
 	{"ClaudeCode", "claude-sonnet-4.5", 3, 15, 0.3},
 	{"ClaudeCode", "claude-opus-4.1", 15, 75, 1.5},
 	{"CodeX", "gpt-5.5", 5, 30, 0.5},
@@ -106,7 +106,10 @@ var defaultPrices = []Price{
 	{"Qoder", "DeepSeek-V4-Pro", 1.32, 3.96, 0.044},
 	{"Hermes", "mimo-v2.5-pro", 0.435, 0.87, 0.0036},
 	{"Hermes", "moonshotai/kimi-k2.6", 0.95, 4, 0.16},
-	// Pricing catalog version 3 (2026-12-15).
+}, catalogV3...)
+
+// Keep new rows separate so desktop upgrades can merge just this release's additions.
+var catalogV3 = []Price{
 	{"CodeX", "gpt-6.3-astra", 8, 40, 0.4},
 	{"CodeX", "gpt-6.1-terra", 1, 5, 0.05},
 	{"CodeX", "gpt-6-sol", 2, 10, 0.2},

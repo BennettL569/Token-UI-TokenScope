@@ -88,6 +88,47 @@ func TestDesktopUpgradesPricingCatalogAfterLegacyRepair(t *testing.T) {
 	}
 }
 
+// A table saved at catalog 3 (Windows 1.1.25) gains Pi's rows, and nothing it deleted comes back.
+func TestDesktopAddsPiPricesToATableSavedAtCatalog3(t *testing.T) {
+	if !slices.Equal(catalogAdditions(0), slices.Concat(catalogV3, catalogV4)) || !slices.Equal(catalogAdditions(3), catalogV4) || len(catalogAdditions(4)) != 0 {
+		t.Fatal("catalog additions per saved version")
+	}
+	db := testDB(t)
+	saved := []Price{{toolCodex, "gpt-6.2-sol", 2, 10, .1}} // the user deleted catalog 3's rows
+	for name, value := range map[string]any{"pricing": saved, "pricing-catalog-version": 3, "fallback-costs-repaired": true} {
+		if err := saveMeta(db, name, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	record := func(id, model string, cost float64) Record {
+		r := newRecord(toolPi, "account", "local-pi", model, 1700000000, 1000000, 0, 0, 0, ptr(id), "sample")
+		r.EstimatedCost = cost
+		return r
+	}
+	writeLocal(t, db, record("fallback", "claude-opus-5.5", 3), record("reported", "claude-opus-5.5", 2.5), record("older", "gpt-6.2-sol", 3))
+	dir := t.TempDir()
+	if err := repairFallbackCosts(db, dir); err != nil {
+		t.Fatal(err)
+	}
+	if prices, err := desktopPrices(db); err != nil || !slices.Equal(prices, slices.Concat(saved, catalogV4)) {
+		t.Fatalf("Pi's rows are added after the saved ones: %v (%v)", prices, err)
+	}
+	// Only a newly priced model's fallback cost is repriced; Pi's own cost is kept.
+	for id, expected := range map[string]float64{"fallback": 4, "reported": 2.5, "older": 3} {
+		var got float64
+		if err := db.QueryRow("SELECT cost FROM usage WHERE request_id=?", id).Scan(&got); err != nil || got != expected {
+			t.Errorf("%s: got %g, expected %g (%v)", id, got, expected, err)
+		}
+	}
+	var version int
+	if err := readMeta(db, "pricing-catalog-version", &version); err != nil || version != 4 {
+		t.Fatal(version, err)
+	}
+	if files, err := filepath.Glob(filepath.Join(dir, "before-reprice-*.json")); err != nil || len(files) != 1 {
+		t.Fatal("a snapshot before repricing", files, err)
+	}
+}
+
 func TestDesktopImplicitCatalogAfterLegacyRepair(t *testing.T) {
 	db := testDB(t)
 	if err := saveMeta(db, "fallback-costs-repaired", true); err != nil {

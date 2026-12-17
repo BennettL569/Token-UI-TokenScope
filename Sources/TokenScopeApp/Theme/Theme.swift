@@ -177,7 +177,7 @@ enum ScopePalette {
 // MARK: - Per-Tool Palette (Data Encoding Only)
 
 extension ToolKind {
-    /// Eleven clearly distinct Apple system colors, adapting automatically to Light Mode, Dark Mode,
+    /// Twelve distinct Apple system colors, adapting automatically to Light Mode, Dark Mode,
     /// and Increase Contrast, with natural brand affinity where helpful.
     var displayColor: Color {
         switch self {
@@ -203,6 +203,8 @@ extension ToolKind {
             return Color(nsColor: .systemPink)
         case .kimiCode:
             return Color(nsColor: .systemIndigo)
+        case .pi:
+            return Color(nsColor: .systemTeal)
         }
     }
 }

@@ -32,6 +32,7 @@ const (
 	kindHermes
 	kindKimi    // 8 in the Windows desktop app's saved custom locations
 	kindMiniMax // 9 in the Windows desktop app's saved custom locations
+	kindPi      // 10 in the Windows desktop app's saved custom locations: a Pi sessions folder
 	// The Windows app saves the sources a user adds with these values: add new kinds at the end.
 )
 
@@ -99,6 +100,11 @@ func commonLocations(home string) []Location {
 	gemini := filepath.Join(home, ".gemini")
 	for _, path := range []string{filepath.Join(gemini, "antigravity"), filepath.Join(gemini, "antigravity-cli"), gemini} {
 		locations = append(locations, Location{"Antigravity", kindAntigravity, path})
+	}
+
+	// Pi: every sessions folder its variables and settings.json name, and ~/.pi/agent/sessions.
+	for _, dir := range piSessionDirs(home) {
+		locations = append(locations, Location{"Pi", kindPi, dir})
 	}
 
 	return locations
@@ -214,6 +220,19 @@ func collect(locations []Location, opts options) ([]Record, []LocationResult) {
 					}
 				}))
 			}
+		case kindPi:
+			var files []string
+			files, results[i].Found, err = jsonlFiles(location, readFiles, false)
+			for _, file := range files {
+				results[i].Files++
+				// Summaries take the session's model, carried from earlier lines of the same file.
+				var state piState
+				err = errors.Join(err, readLog(file, func(line []byte) {
+					if r, ok := parsePiLine(line, file, opts.account, opts.prices, &state); ok {
+						add(r)
+					}
+				}))
+			}
 		case kindCodex:
 			var files []string
 			files, results[i].Found, err = jsonlFiles(location, readFiles, false)
@@ -309,6 +328,11 @@ func collect(locations []Location, opts options) ([]Record, []LocationResult) {
 //   - Codex: `sessions/**/*.jsonl` plus `archived_sessions/*.jsonl`, and the `.jsonl.zst` Codex
 //     (0.173+) turns a session into once it goes cold.
 //   - Kimi Code: each agent's `wire.jsonl` under `sessions/`; the other logs there carry no usage.
+//   - Pi: every *.jsonl below a sessions folder (one per session, in a folder per project), and
+//     below the project folders there that are links (`piLinkedFolders`).
+//
+// A folder walked from may itself be a link (a symbolic link, or a junction on Windows, such as a
+// sessions folder moved to another drive): its files keep the path through the link, as on the Mac.
 func jsonlFiles(location Location, readFiles map[string]bool, desktop bool) ([]string, bool, error) {
 	var files []string
 	var walkErr error
@@ -325,13 +349,20 @@ func jsonlFiles(location Location, readFiles map[string]bool, desktop bool) ([]s
 			return
 		}
 		found = true
-		traversalErr := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		// WalkDir doesn't enter a link it starts from (it reads the root with Lstat). With a
+		// trailing separator the link is resolved, on Windows too (where EvalSymlinks leaves a
+		// junction alone), and the paths below it are still joined onto the unresolved root.
+		start := root
+		if !os.IsPathSeparator(start[len(start)-1]) {
+			start += string(filepath.Separator)
+		}
+		traversalErr := filepath.WalkDir(start, func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
 				walkErr = errors.Join(walkErr, err)
 				return nil
 			}
 			if d.IsDir() {
-				if !recursive && path != root {
+				if !recursive && path != start {
 					return filepath.SkipDir
 				}
 				return nil
@@ -352,6 +383,11 @@ func jsonlFiles(location Location, readFiles map[string]bool, desktop bool) ([]s
 		walk(location.Path, false, func(string) bool { return true })
 	case kindClaude:
 		walk(location.Path, true, func(string) bool { return true })
+	case kindPi:
+		walk(location.Path, true, func(string) bool { return true })
+		for _, folder := range piLinkedFolders(location.Path) {
+			walk(folder, true, func(string) bool { return true })
+		}
 	case kindCowork:
 		marker := string(filepath.Separator) + ".claude" + string(filepath.Separator) + "projects" + string(filepath.Separator)
 		walk(location.Path, true, func(path string) bool { return strings.Contains(path, marker) })

@@ -386,7 +386,7 @@ public final class UsageStore: ObservableObject, @unchecked Sendable {
     /// upgrading user's records for a new tool would be priced by the generic $3 / $15 fallback. Only
     /// tools added after this mechanism belong here: their rows cannot already be in — or have been
     /// deleted from — an older database, so the merge can't resurrect a row the user removed.
-    public static let toolsSeededWhenFirstSeen: Set<ToolKind> = [.deepSeekHarness, .antigravity, .miniMaxCode, .kimiCode]
+    public static let toolsSeededWhenFirstSeen: Set<ToolKind> = [.deepSeekHarness, .antigravity, .miniMaxCode, .kimiCode, .pi]
 
     /// The default `(tool, model)` pricing rows of `toolsSeededWhenFirstSeen` tools missing from
     /// `knownTools` (the tools a previous launch had already seen).
@@ -1282,7 +1282,25 @@ public final class UsageStore: ObservableObject, @unchecked Sendable {
         ModelPricing(tool: .kimiCode, model: "kimi-for-coding-highspeed", inputPerMillion: 1.9, outputPerMillion: 8, cachePerMillion: 0.38),
         ModelPricing(tool: .kimiCode, model: "k3-agent", inputPerMillion: 3, outputPerMillion: 15, cachePerMillion: 0.3),
         ModelPricing(tool: .kimiCode, model: "k3d1-agent", inputPerMillion: 2, outputPerMillion: 10, cachePerMillion: 0.2),
-        ModelPricing(tool: .kimiCode, model: "k2d8-preview", inputPerMillion: 0.95, outputPerMillion: 4, cachePerMillion: 0.19)
+        ModelPricing(tool: .kimiCode, model: "k2d8-preview", inputPerMillion: 0.95, outputPerMillion: 4, cachePerMillion: 0.19),
+        // Pi: records carry Pi's own cost (its model catalog), so these only price a request Pi
+        // reports at 0. Its main models that other tools log are priced by their rows; these add
+        // GitHub Copilot's dotted Claude ids at Anthropic's prices for the same models, GLM-5.2 under
+        // Pi's lower-case id at Z.ai's price for it, and list prices for models no other tool logs:
+        // xAI's for Grok (under 200k-token prompts) and OpenAI's for gpt-5.6-luna (checked 2026-12-17).
+        // Pi's catalog has many more models; one without a row is estimated at the fallback.
+        ModelPricing(tool: .pi, model: "claude-opus-5.5", inputPerMillion: 4, outputPerMillion: 20, cachePerMillion: 0.2),
+        ModelPricing(tool: .pi, model: "claude-sonnet-5.5", inputPerMillion: 2, outputPerMillion: 10, cachePerMillion: 0.1),
+        ModelPricing(tool: .pi, model: "claude-haiku-5.5", inputPerMillion: 0.1, outputPerMillion: 0.5, cachePerMillion: 0.01),
+        ModelPricing(tool: .pi, model: "claude-fable-5.2", inputPerMillion: 8, outputPerMillion: 40, cachePerMillion: 0.2),
+        ModelPricing(tool: .pi, model: "claude-fable-5.1", inputPerMillion: 10, outputPerMillion: 50, cachePerMillion: 0.25),
+        ModelPricing(tool: .pi, model: "claude-opus-4.8", inputPerMillion: 5, outputPerMillion: 25, cachePerMillion: 0.5),
+        ModelPricing(tool: .pi, model: "claude-sonnet-4.6", inputPerMillion: 3, outputPerMillion: 15, cachePerMillion: 0.3),
+        ModelPricing(tool: .pi, model: "claude-haiku-4.5", inputPerMillion: 1, outputPerMillion: 5, cachePerMillion: 0.1),
+        ModelPricing(tool: .pi, model: "glm-5.2", inputPerMillion: 1.4, outputPerMillion: 4.4, cachePerMillion: 0.26),
+        ModelPricing(tool: .pi, model: "grok-4.7", inputPerMillion: 2, outputPerMillion: 6, cachePerMillion: 0.5),
+        ModelPricing(tool: .pi, model: "grok-4.6", inputPerMillion: 2, outputPerMillion: 6, cachePerMillion: 0.5),
+        ModelPricing(tool: .pi, model: "gpt-5.6-luna", inputPerMillion: 0.2, outputPerMillion: 1.2, cachePerMillion: 0.02)
     ]
 }
 

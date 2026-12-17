@@ -312,7 +312,8 @@ public enum LocalUsageParser {
 
     static func int(_ value: Any?) -> Int {
         if let value = value as? Int { return value }
-        if let value = value as? Double { return Int(value) }
+        // `Int(_:)` traps outside Int's range, and one such line would stop every refresh.
+        if let value = value as? Double { return value.isFinite && abs(value) < 9.2e18 ? Int(value) : 0 }
         if let value = value as? String { return Int(value) ?? 0 }
         return 0
     }
@@ -414,6 +415,11 @@ public struct LocalJSONLUsageAdapter: UsageAdapter {
     public let capabilities: AdapterCapabilities = [.supportsLocalLogs, .supportsImport, .supportsCostEstimation]
     private let defaultGlobPatterns: [String]
     private let parser: StatefulParser
+    /// The format is only ever appended to, a whole line at a time, so a cursor that no longer ends
+    /// a line, or lies past the end, means the file was rewritten in place: it is read again from
+    /// the start. Only for formats keyed by content, where a second read gives the same records
+    /// (Pi, whose format migrations rewrite a session file and can shorten it).
+    private let rereadsRewrittenFiles: Bool
 
     /// Stateless parser (one line → at most one record); for formats that name everything on each
     /// usage line, e.g. Claude and OpenClaw.
@@ -424,11 +430,12 @@ public struct LocalJSONLUsageAdapter: UsageAdapter {
     }
 
     /// Stateful parser that may read and update per-file `LineContext` (e.g. Codex model tracking).
-    public init(tool: ToolKind, displayName: String, defaultGlobPatterns: [String], statefulParser: @escaping StatefulParser) {
+    public init(tool: ToolKind, displayName: String, defaultGlobPatterns: [String], rereadsRewrittenFiles: Bool = false, statefulParser: @escaping StatefulParser) {
         self.id = tool.rawValue.lowercased() + "-local-jsonl"
         self.tool = tool
         self.displayName = displayName
         self.defaultGlobPatterns = defaultGlobPatterns
+        self.rereadsRewrittenFiles = rereadsRewrittenFiles
         self.parser = statefulParser
     }
 
@@ -452,7 +459,11 @@ public struct LocalJSONLUsageAdapter: UsageAdapter {
             defer { stream.close() }
             let fileSize = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? NSNumber)?.int64Value ?? 0
             let rawCursor = fullScan ? 0 : Int64(cursorStore?.refreshCursor(source: tool, rawSource: path) ?? 0)
-            let startOffset = max(0, min(rawCursor, fileSize))
+            var startOffset = max(0, min(rawCursor, fileSize))
+            if rereadsRewrittenFiles, startOffset > 0,
+               rawCursor > fileSize || (startOffset < fileSize && !Self.endsLine(at: startOffset, path: path)) {
+                startOffset = 0
+            }
             if startOffset > 0 { skipBytes(startOffset, in: stream) }
             let reader = LineReader(stream: stream)
             var context = LineContext()
@@ -460,10 +471,21 @@ public struct LocalJSONLUsageAdapter: UsageAdapter {
             // mid-turn (past this turn's `turn_context`) keeps the real model instead of falling
             // back to "codex". Harmless for stateless formats — their context.model stays nil.
             if startOffset > 0 { context.model = cursorStore?.refreshCursorModel(source: tool, rawSource: path) }
+            // The cursor and its model must describe the same byte: the file may grow while it is
+            // read, so the cursor is where reading stopped, not the size taken before. A last line
+            // without its newline that gave no record may still be being written; it stays after the
+            // cursor (with the model from before it) and is read again whole on the next pass.
+            var committedOffset = startOffset
+            var committedModel = context.model
             while let line = reader.nextLine() {
-                if let record = parser(line, path, pricing, &context) { records.append(record) }
+                let record = parser(line, path, pricing, &context)
+                if let record { records.append(record) }
+                if reader.lastLineEnded || record != nil {
+                    committedOffset = startOffset + reader.bytesConsumed
+                    committedModel = context.model
+                }
             }
-            cursorStore?.setRefreshCursor(source: tool, rawSource: path, position: Double(fileSize), model: context.model)
+            cursorStore?.setRefreshCursor(source: tool, rawSource: path, position: Double(committedOffset), model: committedModel)
             // Started at byte 0 and reached the end without a read error: this pass saw the whole
             // file, so its records are everything the current parser derives from it.
             if startOffset == 0, !reader.hitReadError, reader.bytesRead >= fileSize {
@@ -530,6 +552,15 @@ public struct LocalJSONLUsageAdapter: UsageAdapter {
     public static func uncompressedName(of path: String) -> String {
         let name = (path as NSString).lastPathComponent
         return name.hasSuffix(".zst") ? String(name.dropLast(4)) : name
+    }
+
+    /// Whether the byte before `offset` is a newline, i.e. a cursor there sits at the start of a line.
+    private static func endsLine(at offset: Int64, path: String) -> Bool {
+        guard offset > 0, let handle = FileHandle(forReadingAtPath: path) else { return false }
+        defer { try? handle.close() }
+        guard (try? handle.seek(toOffset: UInt64(offset - 1))) != nil,
+              let byte = try? handle.read(upToCount: 1) else { return false }
+        return byte.first == 0x0A
     }
 
     private func skipBytes(_ count: Int64, in stream: InputStream) {
@@ -636,6 +667,10 @@ final class LineReader {
     /// just like end of file, so these tell the caller whether it really saw the whole file.
     private(set) var bytesRead: Int64 = 0
     private(set) var hitReadError = false
+    /// Bytes of the lines returned so far, newlines included, and whether the last one ended with
+    /// a newline (the file's last line may not, or may be cut off mid-write).
+    private(set) var bytesConsumed: Int64 = 0
+    private(set) var lastLineEnded = false
 
     init(stream: InputStream) { self.stream = stream }
 
@@ -646,6 +681,8 @@ final class LineReader {
         while true {
             if let newline = buffer[(start + scanned)...].firstIndex(of: 0x0A) {
                 let line = String(decoding: buffer[start..<newline], as: UTF8.self)
+                bytesConsumed += Int64(newline + 1 - start)
+                lastLineEnded = true
                 start = newline + 1
                 scanned = 0
                 return line
@@ -654,6 +691,8 @@ final class LineReader {
             if eof {
                 guard start < buffer.count else { return nil }
                 let line = String(decoding: buffer[start...], as: UTF8.self)
+                bytesConsumed += Int64(buffer.count - start)
+                lastLineEnded = false
                 start = buffer.count
                 scanned = 0
                 return line

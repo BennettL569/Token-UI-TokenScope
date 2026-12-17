@@ -15,6 +15,8 @@ public enum ToolKind: String, Codable, CaseIterable, Identifiable, Sendable {
     case miniMaxCode = "MiniMaxCode"
     /// Kimi Code: the `kimi` CLI and the Kimi desktop app's agent.
     case kimiCode = "KimiCode"
+    /// Pi: the `pi` coding agent (pi.dev), `PiUsage`.
+    case pi = "Pi"
 
     /// Names earlier versions stored for a tool that has since been merged into another one. Qoder CN
     /// was a tool of its own (`QoderCN`) until it became an edition of Qoder; rows in the database,

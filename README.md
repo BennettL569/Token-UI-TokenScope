@@ -3,7 +3,7 @@
 > A local-first desktop app for macOS and Windows that tracks **token usage, estimated cost, trends and budgets** across local AI coding/chat tools. Both editions can optionally sync usage through your own WebDAV server.
 
 <p>
-  <img alt="version" src="https://img.shields.io/badge/version-1.1.25-7728ff">
+  <img alt="version" src="https://img.shields.io/badge/version-1.1.26-7728ff">
   <img alt="platform" src="https://img.shields.io/badge/macOS-14%2B-blue">
   <img alt="swift" src="https://img.shields.io/badge/Swift-6-orange">
   <img alt="ui" src="https://img.shields.io/badge/UI-SwiftUI-72e7ff">
@@ -49,12 +49,12 @@ It **only reads local files and local SQLite databases**, normalizes and aggrega
 
 - **Bilingual UI (English / 中文)** — English by default; switch language live in Settings and the choice is persisted.
 - **Native macOS design** — sidebar navigation, Apple system colors, light and dark appearance, Liquid Glass cards and controls on macOS 26 (frosted material on macOS 14–15), a Swift Charts trend with a hover readout, and figures that roll when they change. Motion follows *Reduce Motion* and the glass follows *Reduce Transparency*. **⌘R** refreshes every source.
-- **Unified multi-tool tracking** — aggregates usage from Claude Code, Codex, Hermes, OpenClaw, OpenCode, Qoder, DeepSeek Harness, Antigravity, MiniMax Code, Kimi Code and more in one place. A tool with both a desktop app and a CLI counts as one tool.
+- **Unified multi-tool tracking** — aggregates usage from Claude Code, Codex, Hermes, OpenClaw, OpenCode, Qoder, DeepSeek Harness, Antigravity, MiniMax Code, Kimi Code, Pi and more in one place. A tool with both a desktop app and a CLI counts as one tool.
 - **Local-first** — reads local logs / SQLite only; data stays on your machine. No telemetry. The only upload is the optional WebDAV sync, to a server you choose.
 - **WebDAV sync across Windows and macOS** — combine usage through your own WebDAV storage (Nutstore/坚果云, Nextcloud, a NAS …), manually or on a schedule. Each device publishes its own weekly files and can recover its published history after reinstalling.
 - **Incremental sync** — per-file resume cursors mean only newly appended data is parsed by default; a full re-read is one click away and keeps history whose original logs are already gone.
 - **SQLite persistence** — normalized records, pricing, budgets and cursors are stored in SQLite (WAL). Records are keyed independently of sources/accounts, so historical usage survives source/account removal.
-- **Cost estimation** — per-million-token pricing; when a source already reports cost (Hermes, OpenClaw, OpenCode), the source-provided cost is preferred.
+- **Cost estimation** — per-million-token pricing; when a source already reports cost (Hermes, OpenClaw, OpenCode, MiniMax Code, Pi), the source-provided cost is preferred.
 - **Budget radar** — daily / weekly / monthly token and cost budgets, with a "by tokens" or "by cost" progress mode and 80% / 100% tiered alerts.
 - **Trends & distribution** — hour/day/month-bucketed trend chart, tool distribution and cache-hit rate.
 - **Model statistics** — a **Models** screen (Overview group) with a donut of each model's share by tokens, cost or requests and a per-model breakdown. Hovering a slice shows its exact figures, its share, and the share of each tool that called that model; small models are folded into "Other", and each row of the breakdown expands into its tools. It follows the same range, tool and search filters as the dashboard.
@@ -63,7 +63,7 @@ It **only reads local files and local SQLite databases**, normalizes and aggrega
 - **In-app updates** — check GitHub Releases and update in place from **Settings → Updates**, with a safe backup-and-rollback swap (an interrupted update never leaves you without an app). Checks run only when you click — no background network.
 - **Export** — CSV / JSON export that **redacts** account / API-key identifiers by default.
 - **Full backup & restore** — export every record plus pricing and budgets to one verified JSON file, and import it on any Mac to get all of it back. Importing only adds missing records and never changes existing ones. The database is also snapshotted automatically before every full re-read, clear, import or data migration, and those snapshots can be imported too.
-- **Windows usage export** — a small standalone program ([tools/windows-exporter](tools/windows-exporter)) exports a Windows PC's Claude Code, Claude Desktop Cowork, Codex, OpenCode, Antigravity, MiniMax Code and Kimi Code usage into a backup file that the Mac app imports.
+- **Windows usage export** — a small standalone program ([tools/windows-exporter](tools/windows-exporter)) exports a Windows PC's Claude Code, Claude Desktop Cowork, Codex, OpenCode, Antigravity, MiniMax Code, Kimi Code and Pi usage into a backup file that the Mac app imports.
 
 ---
 
@@ -83,6 +83,7 @@ Built-in adapters include (`AdapterRegistry.defaultAdapters()` has the full list
 | **Qoder** (Qoder and Qoder CN) | `~/Library/Application Support/Qoder/SharedClientCache/cache/db/local.db` and the same path under `QoderCN` | SQLite (`chat_message` rows); the two editions are one tool |
 | **MiniMax Code** (desktop app and `mcode` CLI) | `~/.minimax/v2/sqlite/runtime-state.sqlite` (shared by both; or `$MINIMAX_DATA_DIR`, plus any `~/.minimax-<name>`) | SQLite (`local_runtime_token_usage`, one row per assistant message; reasoning counts as output) |
 | **Kimi Code** (`kimi` CLI and the Kimi desktop app) | `~/.kimi-code/sessions/**/wire.jsonl` (CLI, or `$KIMI_CODE_HOME`), `~/Library/Application Support/kimi-desktop/daimon-share/daimon/runtime/kimi-code/home/sessions/**/wire.jsonl` (desktop) | JSONL (`usage.record` lines, one per model request); a forked session's copied lines count once |
+| **Pi** (the `pi` coding agent, pi.dev) | `~/.pi/agent/sessions/**/*.jsonl`, linked project folders included (or `$PI_CODING_AGENT_SESSION_DIR` / `$PI_CODING_AGENT_DIR/sessions` when TokenScope is started from a shell, or an absolute, `~` or `file://` `sessionDir` in the agent dir's `settings.json`; a project's own or relative `sessionDir` and `--session-dir` need a custom log path) | JSONL session trees (assistant replies, `usage` entries such as cache warming, compaction and branch summaries, tools' own model calls; incl. `usage.cost.total`); a forked or cloned session's copied entries count once |
 
 > **Adding a tool** (Cursor / OpenAI / Gemini …): add a `ToolKind` case in `Models.swift`, implement an adapter, register it in `AdapterRegistry`, add default rows in `UsageStore.defaultPricing()` (mirrored in `tools/windows-exporter/pricing.go`), add the tool to `UsageStore.toolsSeededWhenFirstSeen` so upgrading users receive those rows, and give it a `ToolKind.displayColor` in `Theme.swift`. JSONL-based tools can reuse `LocalJSONLUsageAdapter` by passing a parser closure.
 
@@ -94,7 +95,7 @@ Built-in adapters include (`AdapterRegistry.defaultAdapters()` has the full list
 
 Download the Windows desktop ZIP for [x64](https://github.com/BennettL569/Token-UI-TokenScope/releases/download/v1.1.25/TokenScope-1.1.25-Windows-x64.zip) or [ARM64](https://github.com/BennettL569/Token-UI-TokenScope/releases/download/v1.1.25/TokenScope-1.1.25-Windows-arm64.zip). Close any older copy, extract the ZIP and open `TokenScope.exe`. The portable app uses Microsoft Edge WebView2 Runtime on Windows 10 or 11. The first launch scans local usage. Open **数据源 / Data sources** to inspect detected paths or add a custom location. The UI starts in Chinese and supports English under **设置与备份 / Settings & backup**.
 
-The Windows scanner supports Claude Code, Claude Desktop Cowork, Codex, OpenCode, Antigravity, OpenClaw, ZCode, Hermes, Kimi Code and MiniMax Code. The dashboard combines desktop and CLI usage under one entry per tool. Kimi Code reads the shared `~/.kimi-code` sessions, legacy `~/.kimi` sessions, and the Kimi desktop app's embedded runtime. MiniMax Code reads session history and usage from the shared `~/.minimax` runtime, named profiles, and the configured CLI data directory. Both readers support custom locations in **Data sources**.
+The Windows scanner supports Claude Code, Claude Desktop Cowork, Codex, OpenCode, Antigravity, OpenClaw, ZCode, Hermes, Kimi Code and MiniMax Code. Pi is read by Windows exporter 1.0.6 and by Windows desktop builds after 1.1.25. The dashboard combines desktop and CLI usage under one entry per tool. Kimi Code reads the shared `~/.kimi-code` sessions, legacy `~/.kimi` sessions, and the Kimi desktop app's embedded runtime. MiniMax Code reads session history and usage from the shared `~/.minimax` runtime, named profiles, and the configured CLI data directory. Both readers support custom locations in **Data sources**.
 
 **用量总览 / Overview**, **模型统计 / Models** and **用量明细 / Usage records** share the same date range, tool and search filters. Search by model name, original ID, tool, account or key label. In **Models**, choose tokens, cost or requests. Hover over a slice to see the exact values and tool shares, or click it to keep those figures on screen. Expand a model in the table for each tool's usage. The chart groups models beyond the first five into **Other** when more than six have a positive value. The table keeps every model.
 
@@ -187,7 +188,7 @@ There are **two parallel test suites** covering the same logic (update both when
 ```bash
 # 1) Hand-rolled fast checker (no XCTest/Swift Testing runtime dependency)
 swift run TokenScopeCoreTestsRunner
-#    expected: TokenScopeCoreTestsRunner: 106 checks passed (count is derived, so it stays in sync)
+#    expected: TokenScopeCoreTestsRunner: 111 checks passed (count is derived, so it stays in sync)
 
 # 2) Swift Testing suite
 swift test
@@ -313,7 +314,7 @@ Configure the same account and folder on each device. On the Mac, sync runs on d
 
 `refresh_cursors` stores a per-file resume point:
 
-- **JSONL adapters** store a byte offset (file size) and seek past it next time → only newly appended lines are parsed.
+- **JSONL adapters** store the byte offset where reading stopped and seek past it next time → only newly appended lines are parsed. A last line that has no newline yet and gave no record is left after the cursor and read whole on the next pass, so a line caught mid-write isn't lost.
 - **SQLite adapters** store a timestamp and query rows newer than `cursor − 24h` (the lookback absorbs late-written rows).
 - `fullScan: true` clears/ignores cursors; the default refresh is incremental.
 
@@ -329,7 +330,7 @@ cost = inputTokens  / 1_000_000 * inputPrice
      + cacheTokens  / 1_000_000 * cachePrice
 ```
 
-Matching order is `(tool, model)` → `(model)` → a hardcoded fallback. **Source-provided cost is preferred when present** (Hermes `estimated_cost_usd`, OpenClaw `usage.cost.total`, OpenCode cost fields). Money is `Decimal` internally, bridged to `Double` only for SQLite / SwiftUI. You can add, update or delete model pricing on the **Pricing** screen (persisted to SQLite). Prices are USD per million tokens (input / output / cache read), and default rows cover current Claude, OpenAI, Gemini, Qwen, GLM, DeepSeek, MiniMax, MiMo and Kimi models at their official list prices. A record's cost is fixed when it is read, except that records priced by the $3 / $15 / $0.30 fallback (their model had no price yet) are re-priced on the next launch once the model gets one; a safety snapshot is taken first. Editing an existing price only affects records read afterwards. When a default price is corrected in a later release, a row that still holds the old default gets the corrected one; a row you edited is left alone. Imported records that carry the fallback cost (from an exporter that had no price for the model) get this Mac's price on import. Records synced from another Mac keep that Mac's cost, so every Mac shows the same totals.
+Matching order is `(tool, model)` → `(model)` → a hardcoded fallback. **Source-provided cost is preferred when present** (Hermes `estimated_cost_usd`, OpenClaw and Pi `usage.cost.total`, OpenCode cost fields, MiniMax Code `cost_usd`). Money is `Decimal` internally, bridged to `Double` only for SQLite / SwiftUI. You can add, update or delete model pricing on the **Pricing** screen (persisted to SQLite). Prices are USD per million tokens (input / output / cache read), and default rows cover current Claude, OpenAI, Gemini, Qwen, GLM, DeepSeek, MiniMax, MiMo, Kimi and xAI Grok models at their official list prices. A record's cost is fixed when it is read, except that records priced by the $3 / $15 / $0.30 fallback (their model had no price yet) are re-priced on the next launch once the model gets one; a safety snapshot is taken first. Editing an existing price only affects records read afterwards. When a default price is corrected in a later release, a row that still holds the old default gets the corrected one; a row you edited is left alone. Imported records that carry the fallback cost (from an exporter that had no price for the model) get this Mac's price on import. Records synced from another Mac keep that Mac's cost, so every Mac shows the same totals.
 
 Budget progress has two modes (toggle in-app):
 
@@ -409,6 +410,7 @@ Token-UI-TokenScope/
 
 | Version | Notes |
 |---|---|
+| **v1.1.26** | **Pi:** usage from the `pi` coding agent (pi.dev) is counted now: replies, cache warming, extension subagents, compaction and branch summaries, and tools' own model calls, with Pi's own cost (a local runtime such as llama.cpp or Ollama stays at $0). A forked or cloned session's copied entries count once. Pi gets default prices (GitHub Copilot's dotted Claude ids, GLM-5.2, Grok 4.6 / 4.7, gpt-5.6-luna). **Incremental reads:** a log line still being written when TokenScope reads the file is read whole on the next pass instead of being lost, and lines appended during a read are no longer read twice. **Windows exporter 1.0.6** reads Pi sessions too, and a sessions folder that is a link or junction. |
 | **v1.1.25** | **Windows desktop (x64 and ARM64)** adds the Models screen and pricing updates from v1.1.24. Filters carry across Overview, Models and Usage records. **Toolbar** on both platforms keeps the sync status separate from the refresh button so it stays in place. On macOS 26 the status appears outside the button's Liquid Glass capsule. Screen readers announce “Refreshing” while the button is busy. |
 | **v1.1.24** | **Model statistics:** a new **Models** screen in the Overview group shows each model's share of tokens, cost or requests as a donut (the smaller models fold into "Other") and lists every model with its input, output, cache, requests and cost. Hovering a slice shows its exact figures, its share and each tool's share of that model, and each row of the list expands into its tools. It follows the same range, tool and search filters as the dashboard. **New prices:** default prices for models released since the last update (GPT-6.3 Astra, Claude Mythos, Qwen4 Max, GLM-5.4, MiniMax M4 Highspeed, MiMo V2.6 and more) and for model names the tools already logged without a price (dated Claude Opus 4 / 4.1 / 4.5 ids, dated DeepSeek ids). On first launch the rows your table lacks are added once, and records priced at the $3 / $15 / $0.30 fallback because their model had no price yet are re-priced, after a safety snapshot. **Corrected defaults:** gpt-5.5, gpt-5.4, gpt-5.4-mini and Z.ai's GLM-5.2 / GLM-5 default to their list prices; a row still at the old default is updated, a row you edited is left alone, and a default row you deleted stays deleted. **Windows exporter 1.0.5** carries the same default prices. |
 | **v1.1.23** | **MiniMax Code and Kimi Code:** usage from MiniMax Code (the desktop app and the `mcode` CLI, which share `~/.minimax`) and Kimi Code (the `kimi` CLI and the Kimi desktop app) is counted now; a desktop app and its CLI count as one tool. Both get default prices. **Qoder CN merged into Qoder:** one tool reads both editions; this Mac's Qoder CN records are relabelled once at launch, after a safety snapshot, and keep their history. **Usage details show the time** of each record, and **model names are unified** for display, grouping and search (`moonshotai/kimi-k2.6` reads as `kimi-k2.6`, and the Kimi desktop app's aliases such as `k3d1-agent` and `k2d8-preview` read as `k3.1` and `k2.8-preview`; stored names don't change). **WebDAV auto-sync** can run every 3, 5, 12 or 24 hours. **New design:** Apple system colors, Liquid Glass cards, filter bar and buttons on macOS 26 (frosted material on macOS 14–15), a calm backdrop, figures that roll, a trend chart with a hover readout and ⌘R to refresh every source. Earlier builds ran in macOS 26's compatibility mode with the old design; this one gets the current design, Liquid Glass sidebar and toolbar included. **Windows exporter 1.0.4** reads MiniMax Code and Kimi Code too. |

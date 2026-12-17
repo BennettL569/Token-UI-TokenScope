@@ -110,6 +110,11 @@ struct TokenScopeCoreTestsRunner {
             ("miniMaxParserReadsUsageRows", { try miniMaxParserReadsUsageRows() }),
             ("miniMaxAdapterReadsRuntimeDatabaseIncrementally", { try await miniMaxAdapterReadsRuntimeDatabaseIncrementally() }),
             ("newToolsArePricedForUpgradingUsers", { try newToolsArePricedForUpgradingUsers() }),
+            ("piParserReadsSessionEntries", { try piParserReadsSessionEntries() }),
+            ("piSessionDirectoriesFollowPiSettings", { try piSessionDirectoriesFollowPiSettings() }),
+            ("piAdapterCountsForksOnceAndResumesWithTheModel", { try await piAdapterCountsForksOnceAndResumesWithTheModel() }),
+            ("jsonlCursorStopsWhereReadingStopped", { try await jsonlCursorStopsWhereReadingStopped() }),
+            ("piIsPricedForUpgradingUsers", { try piIsPricedForUpgradingUsers() }),
             ("modelDisplayNamesAreUnified", { try modelDisplayNamesAreUnified() }),
             ("modelBreakdownGroupsSpellingsAndSplitsByTool", { try modelBreakdownGroupsSpellingsAndSplitsByTool() }),
             ("modelShareSlicesFoldTheTailIntoOther", { try modelShareSlicesFoldTheTailIntoOther() }),
@@ -355,7 +360,7 @@ struct TokenScopeCoreTestsRunner {
         // Only Claude Code (Anthropic) reports cache creation as a distinct billed category; every
         // other tool's cache-write is absent or left 0 by its provider, so the UI shows N/A there.
         try expect(ToolKind.claudeCode.reportsCacheCreation, "Claude Code must report cache creation")
-        for tool in [ToolKind.codeX, .hermes, .openClaw, .openCode, .qoder, .zCode, .deepSeekHarness, .antigravity, .miniMaxCode, .kimiCode] {
+        for tool in [ToolKind.codeX, .hermes, .openClaw, .openCode, .qoder, .zCode, .deepSeekHarness, .antigravity, .miniMaxCode, .kimiCode, .pi] {
             try expect(tool.reportsCacheCreation == false, "\(tool.rawValue) must not be marked as reporting cache creation")
         }
     }
@@ -370,7 +375,7 @@ struct TokenScopeCoreTestsRunner {
         }
         try expect(record(.claudeCode, cacheCreation: 0).showsCacheCreation, "Claude Code shows its cache creation even when 0")
         try expect(record(.claudeCode, cacheCreation: 5).showsCacheCreation, "Claude Code shows a non-zero cache creation")
-        for tool in [ToolKind.codeX, .hermes, .openClaw, .openCode, .qoder, .zCode, .deepSeekHarness, .antigravity, .miniMaxCode, .kimiCode] {
+        for tool in [ToolKind.codeX, .hermes, .openClaw, .openCode, .qoder, .zCode, .deepSeekHarness, .antigravity, .miniMaxCode, .kimiCode, .pi] {
             try expect(record(tool, cacheCreation: 0).showsCacheCreation == false, "\(tool.rawValue) with 0 cache creation must read N/A")
             try expect(record(tool, cacheCreation: 7).showsCacheCreation, "\(tool.rawValue) with real cache creation must still show the number")
         }
@@ -2452,6 +2457,251 @@ struct TokenScopeCoreTestsRunner {
         let kimi = UsageRecord(source: .kimiCode, accountId: "a", apiKeyHash: "k", model: "kimi-for-coding", timestamp: Date(), inputTokens: 1_000_000, outputTokens: 1_000_000, cacheTokens: 0, rawSource: "r")
         try expect(abs(NSDecimalNumber(decimal: PricingEngine.estimate(record: kimi, pricing: UsageStore.defaultPricing())).doubleValue - 4.95) < 1e-9, "kimi-for-coding is priced as kimi-k2.7-code")
         try expect(AdapterRegistry().adapter(for: .miniMaxCode) is MiniMaxCodeUsageAdapter, "the MiniMax adapter is registered")
+    }
+
+    // MARK: - Pi
+
+    static func piAssistantLine(model: String = "claude-opus-5-5", provider: String = "anthropic", input: Int, output: Int = 120, cacheRead: Int = 3_000, cacheWrite: Int = 0, cost: String = "0", time: Int) -> String {
+        #"{"type":"message","id":"a1b2c3d4","parentId":"9f8e7d6c","timestamp":"2026-12-12T10:00:00.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Done."}],"api":"anthropic-messages","provider":"\#(provider)","model":"\#(model)","usage":{"input":\#(input),"output":\#(output),"cacheRead":\#(cacheRead),"cacheWrite":\#(cacheWrite),"totalTokens":\#(input + output + cacheRead + cacheWrite),"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":\#(cost)}},"stopReason":"stop","timestamp":\#(time)}}"#
+    }
+
+    static func piParserReadsSessionEntries() throws {
+        let path = "/Users/x/.pi/agent/sessions/--Users-x-app--/2026-12-12T10-00-00-000Z_0b8f6d2e-1c3a-4e5f-9a7b-2c4d6e8f0a1b.jsonl"
+        var context = LocalJSONLUsageAdapter.LineContext()
+        func parse(_ line: String) -> UsageRecord? { PiUsage.parseLine(line, filePath: path, pricing: UsageStore.defaultPricing(), context: &context) }
+        func cost(_ record: UsageRecord?) -> Double { NSDecimalNumber(decimal: record?.estimatedCost ?? -1).doubleValue }
+
+        guard let reply = parse(piAssistantLine(input: 634, cacheWrite: 12, cost: "0.0123", time: 1_797_069_900_550)) else { throw TestFailure("an assistant reply must parse") }
+        try expect(reply.source == .pi && reply.model == "claude-opus-5-5" && reply.apiKeyHash == "anthropic" && reply.accountId == "0b8f6d2e-1c3a-4e5f-9a7b-2c4d6e8f0a1b", "tool, model, provider and session")
+        try expect(reply.inputTokens == 634 && reply.outputTokens == 120 && reply.cacheTokens == 3_012 && reply.cacheCreationTokens == 12 && reply.totalTokens == 3_766, "uncached input, output and both cache counts")
+        try expect(reply.timestamp.timeIntervalSince1970 == 1_797_069_900.55, "the message's own time, in milliseconds")
+        try expect(reply.dedupeKey == "Pi::request::assistant|anthropic|claude-opus-5-5|1797069900550|634|120|3000|12", "keyed by content, not by session, path or entry id, got \(reply.dedupeKey)")
+        try expect(reply.estimatedCost == Decimal(0.0123), "Pi's own cost is kept")
+        try expect(PiUsage.sessionModel(context).model == "claude-opus-5-5", "a reply sets the session's model")
+        // No cost from Pi: estimated at claude-opus-5-5's 4 / 20 / 0.2.
+        try expect(abs(cost(parse(piAssistantLine(input: 1_000, time: 1_797_069_901_000))) - (1_000 * 4 + 120 * 20 + 3_000 * 0.2) / 1_000_000) < 1e-12, "a reply without a cost is estimated")
+
+        try expect(parse(#"{"type":"model_change","id":"e5f6a7b8","parentId":"a1b2c3d4","timestamp":"2026-12-12T10:05:30.000Z","provider":"openai","modelId":"gpt-6.2-sol"}"#) == nil && PiUsage.sessionModel(context).model == "gpt-6.2-sol", "a model change sets the session's model")
+        let compactionLine = #"{"type":"compaction","id":"f6a7b8c9","parentId":"e5f6a7b8","timestamp":"2026-12-12T10:06:00.250Z","summary":"The user asked for X.","firstKeptEntryId":"c3d4e5f6","tokensBefore":50000,"usage":{"input":40000,"output":900,"cacheRead":0,"cacheWrite":0,"totalTokens":40900,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}}}"#
+        guard let compaction = parse(compactionLine) else { throw TestFailure("a compaction with usage must parse") }
+        try expect(compaction.model == "gpt-6.2-sol" && compaction.apiKeyHash == "openai" && compaction.timestamp.timeIntervalSince1970 == 1_797_069_960.25, "a summary is the session's provider's and model's, at the entry's time")
+        try expect(compaction.dedupeKey == "Pi::request::compaction|1797069960250|40000|900|0|0", "a summary's key leaves out the carried model, got \(compaction.dedupeKey)")
+        try expect(abs(cost(compaction) - (40_000 * 2 + 900 * 10) / 1_000_000) < 1e-12, "priced as gpt-6.2-sol")
+        var fresh = LocalJSONLUsageAdapter.LineContext()
+        let unknown = PiUsage.parseLine(compactionLine, filePath: path, pricing: [], context: &fresh)
+        try expect(unknown?.model == "pi" && unknown?.apiKeyHash == "local-pi" && unknown?.dedupeKey == compaction.dedupeKey, "with no model known it is \"pi\", under the same key")
+        try expect(parse(#"{"type":"branch_summary","id":"a0b1c2d3","parentId":"f6a7b8c9","timestamp":"2026-12-12T10:07:00.000Z","fromId":"b2c3d4e5","summary":"Tried A.","usage":{"input":1200,"output":80,"cacheRead":0,"cacheWrite":0,"totalTokens":1280,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0.002}}}"#)?.dedupeKey == "Pi::request::branch_summary|1797070020000|1200|80|0|0", "a branch summary counts")
+        try expect(parse(#"{"type":"branch_summary","id":"a0b1c2d4","parentId":"f6a7b8c9","timestamp":"2026-12-12T10:07:00.000Z","fromId":"b2c3d4e5","summary":"Tried B."}"#) == nil, "a summary without usage adds nothing")
+
+        guard let warm = parse(#"{"type":"usage","id":"b1c2d3e4","parentId":"a0b1c2d3","timestamp":"2026-12-12T10:08:30.125Z","kind":"cache_warm","provider":"anthropic","model":"claude-sonnet-5-5","usage":{"input":0,"output":0,"cacheRead":50000,"cacheWrite":0,"totalTokens":50000,"cost":{"input":0,"output":0,"cacheRead":0.015,"cacheWrite":0,"total":0.015}}}"#) else { throw TestFailure("a usage entry must parse") }
+        try expect(warm.model == "claude-sonnet-5-5" && warm.cacheTokens == 50_000 && warm.estimatedCost == Decimal(0.015), "usage entries name their own model and cost")
+        try expect(warm.dedupeKey == "Pi::request::usage|cache_warm|anthropic|claude-sonnet-5-5|1797070110125|0|0|50000|0", "a usage entry is keyed by kind and content, got \(warm.dedupeKey)")
+        try expect(PiUsage.sessionModel(context).model == "gpt-6.2-sol", "a usage entry doesn't change the session's model")
+
+        let tool = parse(#"{"type":"message","id":"c2d3e4f5","parentId":"b1c2d3e4","timestamp":"2026-12-12T10:09:00.000Z","message":{"role":"toolResult","toolCallId":"call_7","toolName":"codemode","content":[{"type":"text","text":"Script completed"}],"usage":{"input":300,"output":40,"cacheRead":0,"cacheWrite":0,"totalTokens":340,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0.0009}},"isError":false,"timestamp":1797070140000}}"#)
+        try expect(tool?.model == "pi" && tool?.dedupeKey == "Pi::request::tool|call_7|1797070140000|300|40|0|0" && tool?.estimatedCost == Decimal(0.0009), "a tool's own model calls count under \"pi\"")
+
+        try expect(parse(#"{"type":"session","version":3,"id":"0b8f6d2e-1c3a-4e5f-9a7b-2c4d6e8f0a1b","timestamp":"2026-12-12T10:00:00.000Z","cwd":"/Users/x/app"}"#) == nil, "the header adds nothing")
+        try expect(parse(#"{"type":"message","id":"d3e4f5a6","parentId":"c2d3e4f5","timestamp":"2026-12-12T10:10:00.000Z","message":{"role":"user","content":"What does \"usage\": mean?","timestamp":1797070200000}}"#) == nil, "a user message adds nothing")
+        try expect(parse(#"{"type":"message","id":"d3e4f5a7","parentId":"c2d3e4f5","timestamp":"2026-12-12T10:10:00.000Z","message":{"role":"toolResult","toolCallId":"call_8","toolName":"bash","content":[{"type":"text","text":"ok"}],"isError":false,"timestamp":1797070200000}}"#) == nil, "a tool result without usage adds nothing")
+        try expect(parse(piAssistantLine(input: 0, output: 0, cacheRead: 0, time: 1_797_070_260_000)) == nil && PiUsage.sessionModel(context).model == "claude-opus-5-5", "an all-zero reply (aborted before usage) is skipped, but its model is the session's now")
+        let anonymous = parse(#"{"type":"message","id":"e4f5a6b7","parentId":"d3e4f5a6","timestamp":"2026-12-12T10:11:00.000Z","message":{"role":"assistant","content":[],"usage":{"input":5,"output":1,"cacheRead":0,"cacheWrite":0,"totalTokens":6,"cost":{"total":0}},"stopReason":"error","timestamp":1797070260000}}"#)
+        try expect(anonymous?.model == "pi" && anonymous?.apiKeyHash == "local-pi" && PiUsage.sessionModel(context).model == "claude-opus-5-5", "a reply without a model is \"pi\" and keeps the session's model")
+        try expect(PiUsage.sessionId(of: "/s/--x--/2026-12-12T10-00-00-000Z_abc.jsonl") == "abc" && PiUsage.sessionId(of: "/s/custom.jsonl") == "custom", "the session id comes from the file name")
+
+        // Lines that pass the cheap gate but carry no usage of their own.
+        try expect(parse(#"{"type":"message","id":"f5a6b7c8","parentId":"e4f5a6b7","timestamp":"2026-12-12T10:12:00.000Z","message":{"role":"toolResult","toolCallId":"call_9","toolName":"subagent","content":[{"type":"text","text":"done"}],"details":{"results":[{"agent":"scout","usage":{"input":800,"output":60,"cacheRead":0,"cacheWrite":0}}]},"isError":false,"timestamp":1797070320000}}"#) == nil, "usage inside a tool's details isn't the tool result's own")
+        try expect(parse(#"{"type":"custom","customType":"stats","id":"a6b7c8d9","parentId":"f5a6b7c8","timestamp":"2026-12-12T10:12:30.000Z","data":{"usage":{"input":5,"output":1}}}"#) == nil && PiUsage.sessionModel(context).model == "claude-opus-5-5", "an extension's custom entry adds nothing and changes no model")
+        // A v1 entry (no id or parentId) is the same request after Pi's migration gives it ids.
+        let migrated = piAssistantLine(input: 634, cacheWrite: 12, cost: "0.0123", time: 1_797_069_900_550).replacingOccurrences(of: #""id":"a1b2c3d4","parentId":"9f8e7d6c","#, with: "")
+        try expect(parse(migrated)?.dedupeKey == reply.dedupeKey, "keys don't depend on entry ids")
+
+        // Anthropic answered with an allowed fallback: Pi names and bills it in responseModel.
+        let fallbackLine = piAssistantLine(model: "claude-fable-5", input: 2_000, cost: "0.05", time: 1_797_070_400_000).replacingOccurrences(of: #""model":"claude-fable-5","#, with: #""model":"claude-fable-5","responseModel":"claude-opus-5","#)
+        let fallback = parse(fallbackLine)
+        try expect(fallback?.model == "claude-opus-5" && fallback?.dedupeKey == "Pi::request::assistant|anthropic|claude-fable-5|1797070400000|2000|120|3000|0" && PiUsage.sessionModel(context).model == "claude-fable-5", "the record names the model that answered; the key and the session keep the requested one")
+        let echoed = parse(piAssistantLine(model: "gpt-6.2-sol", provider: "openai", input: 50, time: 1_797_070_410_000).replacingOccurrences(of: #""api":"anthropic-messages""#, with: #""api":"openai-completions""#).replacingOccurrences(of: #""model":"gpt-6.2-sol","#, with: #""model":"gpt-6.2-sol","responseModel":"gpt-6.2-sol-2026-11-01","#))
+        try expect(echoed?.model == "gpt-6.2-sol", "an OpenAI-style echo of the model isn't a different model")
+        let responseOnly = parse(#"{"type":"message","timestamp":"2026-12-12T10:13:00.000Z","message":{"role":"assistant","content":[],"provider":"openai","responseModel":"gpt-6.2-sol","usage":{"input":10,"output":2,"cacheRead":0,"cacheWrite":0},"timestamp":1797070380000}}"#)
+        try expect(responseOnly?.model == "gpt-6.2-sol" && responseOnly?.dedupeKey == "Pi::request::assistant|openai|gpt-6.2-sol|1797070380000|10|2|0|0" && PiUsage.sessionModel(context).model == "gpt-6.2-sol", "without a model, responseModel names it")
+
+        // Times: a missing, boolean or absurd message time falls back to the entry's.
+        for bad in ["", #","timestamp":true"#, #","timestamp":1e20"#] {
+            let line = #"{"type":"message","timestamp":"2026-12-12T10:14:00.500Z","message":{"role":"assistant","content":[],"provider":"p","model":"m","usage":{"input":3,"output":1,"cacheRead":0,"cacheWrite":0}"# + bad + "}}"
+            try expect(parse(line)?.timestamp.timeIntervalSince1970 == 1_797_070_440.5, "message time \(bad.isEmpty ? "missing" : bad) falls back to the entry's")
+        }
+        // Absurd token counts are a damaged line, never a crash.
+        try expect(parse(#"{"type":"usage","timestamp":"2026-12-12T10:15:00.000Z","kind":"subagent","provider":"p","model":"m","usage":{"input":9223372036854775807,"output":1}}"#) == nil, "a count past 2^50 skips the line")
+        try expect(parse(#"{"type":"usage","timestamp":"2026-12-12T10:15:00.000Z","kind":"subagent","provider":"p","model":"m","usage":{"input":1e19,"output":0}}"#) == nil, "a count past Int's range reads as 0")
+        // Entries that don't name everything.
+        let bare = parse(#"{"type":"usage","timestamp":"2026-12-12T10:16:00.000Z","usage":{"input":7,"output":3}}"#)
+        try expect(bare?.model == "pi" && bare?.apiKeyHash == "local-pi" && bare?.dedupeKey == "Pi::request::usage||||1797070560000|7|3|0|0", "a usage entry without kind, provider or model")
+        try expect(parse(#"{"type":"message","timestamp":"2026-12-12T10:17:00.000Z","message":{"role":"toolResult","content":[],"usage":{"input":4,"output":2},"timestamp":1797070620000}}"#)?.dedupeKey == "Pi::request::tool||1797070620000|4|2|0|0", "a tool result without a call id")
+        // A local runtime costs nothing; a zero elsewhere is estimated.
+        let local = parse(piAssistantLine(model: "qwen3-coder-30b-a3b", provider: "llama.cpp", input: 5_000, time: 1_797_070_700_000))
+        try expect(local?.estimatedCost == 0 && parse(piAssistantLine(model: "qwen2.5-coder:7b", provider: "Ollama", input: 5_000, time: 1_797_070_701_000))?.estimatedCost == 0, "llama.cpp and Ollama keep Pi's $0")
+        try expect(cost(parse(piAssistantLine(model: "qwen3-coder-30b-a3b", provider: "custom-gpu", input: 1_000_000, output: 0, cacheRead: 0, time: 1_797_070_702_000))) == 3, "another provider's zero is estimated (here at the fallback)")
+        // A summary is made with the session's provider and model, so a local session's stays at $0.
+        try expect(parse(#"{"type":"model_change","timestamp":"2026-12-12T10:18:00.000Z","provider":"llama.cpp","modelId":"qwen3-coder-30b-a3b"}"#) == nil && PiUsage.sessionModel(context).provider == "llama.cpp" && context.model == "llama.cpp\u{1F}qwen3-coder-30b-a3b", "the cursor's model keeps the provider too")
+        let localSummary = parse(#"{"type":"compaction","timestamp":"2026-12-12T10:19:00.000Z","summary":"s","firstKeptEntryId":"x","tokensBefore":60000,"usage":{"input":50000,"output":800,"cacheRead":0,"cacheWrite":0,"cost":{"total":0}}}"#)
+        try expect(localSummary?.model == "qwen3-coder-30b-a3b" && localSummary?.apiKeyHash == "llama.cpp" && localSummary?.estimatedCost == 0 && localSummary?.dedupeKey == "Pi::request::compaction|1797070740000|50000|800|0|0", "a local session's summary costs nothing")
+    }
+
+    static func piSessionDirectoriesFollowPiSettings() throws {
+        let dir = try makeTempDirectory("pi-dirs")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let home = dir.path
+        try expect(PiUsage.sessionDirectories(environment: [:], home: home) == [home + "/.pi/agent/sessions"], "the default session folder")
+        try expect(PiUsage.defaultGlobPatterns(environment: [:], home: home) == [home + "/.pi/agent/sessions/**/*.jsonl"], "every session log below it")
+        let custom = home + "/custom-agent"
+        let moved = PiUsage.sessionDirectories(environment: ["PI_CODING_AGENT_SESSION_DIR": "~/pi-sessions", "PI_CODING_AGENT_DIR": custom], home: home)
+        try expect(moved == [home + "/pi-sessions", custom + "/sessions", home + "/.pi/agent/sessions"], "the variables come first, and the default folder stays, got \(moved)")
+        try expect(PiUsage.sessionDirectories(environment: ["PI_CODING_AGENT_SESSION_DIR": home + "/.pi/agent/sessions/"], home: home).count == 1, "a folder named twice is read once")
+        try expect(PiUsage.sessionDirectories(environment: ["PI_CODING_AGENT_SESSION_DIR": "relative/sessions", "PI_CODING_AGENT_DIR": "agent"], home: home) == [home + "/.pi/agent/sessions"], "relative variables are skipped")
+        let agent = dir.appendingPathComponent(".pi/agent")
+        try FileManager.default.createDirectory(at: agent, withIntermediateDirectories: true)
+        let settings = agent.appendingPathComponent("settings.json")
+        try #"{"theme":"dark","sessionDir":"~/archive/pi"}"#.write(to: settings, atomically: true, encoding: .utf8)
+        try expect(PiUsage.sessionDirectories(environment: [:], home: home) == [home + "/archive/pi", home + "/.pi/agent/sessions"], "settings.json's sessionDir is read")
+        try #"{"sessionDir":"local-sessions"}"#.write(to: settings, atomically: true, encoding: .utf8)
+        try expect(PiUsage.sessionDirectories(environment: [:], home: home) == [home + "/.pi/agent/sessions"], "a relative sessionDir belongs to each project and is skipped")
+        try #"{"sessionDir":"file:///Volumes/Shared/pi%20sessions"}"#.write(to: settings, atomically: true, encoding: .utf8)
+        try expect(PiUsage.sessionDirectories(environment: [:], home: home) == ["/Volumes/Shared/pi sessions", home + "/.pi/agent/sessions"], "a file URL is read as its path")
+        // The custom agent dir's own settings.json is read too, before its sessions folder.
+        try FileManager.default.createDirectory(atPath: custom, withIntermediateDirectories: true)
+        try FileManager.default.removeItem(at: settings)
+        try #"{"sessionDir":"/srv/pi"}"#.write(toFile: custom + "/settings.json", atomically: true, encoding: .utf8)
+        try expect(PiUsage.sessionDirectories(environment: ["PI_CODING_AGENT_DIR": custom], home: home) == ["/srv/pi", custom + "/sessions", home + "/.pi/agent/sessions"], "every agent dir's settings are read")
+        // Pi lists project folders that are links; a recursive scan doesn't enter them.
+        let sessions = agent.appendingPathComponent("sessions")
+        try FileManager.default.createDirectory(at: sessions.appendingPathComponent("--Users-x-app--"), withIntermediateDirectories: true)
+        let elsewhere = dir.appendingPathComponent("elsewhere/project")
+        try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(atPath: sessions.appendingPathComponent("--Users-x-linked--").path, withDestinationPath: elsewhere.path)
+        try "{}\n".write(to: elsewhere.appendingPathComponent("2026-12-12T10-00-00-000Z_linked.jsonl"), atomically: true, encoding: .utf8)
+        let globs = PiUsage.defaultGlobPatterns(environment: [:], home: home)
+        try expect(globs == [sessions.path + "/**/*.jsonl", sessions.path + "/--Users-x-linked--/**/*.jsonl"], "a linked project folder gets its own glob, got \(globs)")
+        try expect(FileDiscovery.expand(paths: globs) == [sessions.path + "/--Users-x-linked--/2026-12-12T10-00-00-000Z_linked.jsonl"], "and its sessions are found")
+    }
+
+    static func piAdapterCountsForksOnceAndResumesWithTheModel() async throws {
+        let dir = try makeTempDirectory("pi")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let sessions = dir.appendingPathComponent("sessions")
+        func url(_ relative: String) -> URL { sessions.appendingPathComponent(relative) }
+        func write(_ relative: String, _ lines: [String]) throws {
+            try FileManager.default.createDirectory(at: url(relative).deletingLastPathComponent(), withIntermediateDirectories: true)
+            try (lines.joined(separator: "\n") + "\n").write(to: url(relative), atomically: true, encoding: .utf8)
+        }
+        let parentPath = "--Users-x-app--/2026-12-12T10-00-00-000Z_parent-0001.jsonl"
+        let system = #"{"type":"message","id":"a0a0a0a0","parentId":null,"timestamp":"2026-12-12T10:00:00.000Z","message":{"role":"system","content":"","sections":{"preamble":"You are a coding agent."},"timestamp":1797069600000}}"#
+        let user = #"{"type":"message","id":"b0b0b0b0","parentId":"a0a0a0a0","timestamp":"2026-12-12T10:00:01.000Z","message":{"role":"user","content":"Fix the bug.","timestamp":1797069601000}}"#
+        let first = piAssistantLine(input: 900, time: 1_797_069_602_000)
+        let second = piAssistantLine(model: "claude-sonnet-5-5", input: 400, time: 1_797_069_610_000)
+        try write(parentPath, [#"{"type":"session","version":3,"id":"parent-0001","timestamp":"2026-12-12T10:00:00.000Z","cwd":"/Users/x/app"}"#, system, user, first, second])
+        // `/fork` and `--fork` copy the parent's entries verbatim into a new session's file.
+        try write("--Users-x-other--/2026-12-12T11-00-00-000Z_fork-0002.jsonl", [#"{"type":"session","version":3,"id":"fork-0002","timestamp":"2026-12-12T11:00:00.000Z","cwd":"/Users/x/other","parentSession":"/Users/x/.pi/agent/sessions/--Users-x-app--/2026-12-12T10-00-00-000Z_parent-0001.jsonl"}"#, system, user, first, second, piAssistantLine(input: 77, time: 1_797_073_200_000)])
+        let adapter = LocalJSONLUsageAdapter(tool: .pi, displayName: "Pi", defaultGlobPatterns: [sessions.path + "/**/*.jsonl"], statefulParser: PiUsage.parseLine)
+        let source = UsageSource(tool: .pi, name: "Pi", accountId: "a", apiKeyIdentity: "k")
+        let all = try await adapter.refresh(source: source, pricing: [], cursorStore: nil, fullScan: true)
+        try expect(all.count == 5 && Set(all.map(\.dedupeKey)).count == 3, "three requests: a fork's copies are its parent's records again (got \(all.count) / \(Set(all.map(\.dedupeKey)).count))")
+        try expect(Set(all.map(\.accountId)) == ["parent-0001", "fork-0002"], "each record names its session")
+
+        let repo = PersistentUsageRepository(dbURL: dir.appendingPathComponent("usage.sqlite"))
+        let initial = try await adapter.refresh(source: source, pricing: [], cursorStore: repo, fullScan: false)
+        try expect(initial.count == 5, "the first incremental pass reads everything")
+        let handle = try FileHandle(forWritingTo: url(parentPath))
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data((#"{"type":"compaction","id":"c0c0c0c0","parentId":"b2b2b2b2","timestamp":"2026-12-12T10:30:00.000Z","summary":"s","firstKeptEntryId":"b0b0b0b0","tokensBefore":90000,"usage":{"input":30000,"output":700,"cacheRead":0,"cacheWrite":0,"totalTokens":30700,"cost":{"total":0.08}}}"# + "\n").utf8))
+        try handle.close()
+        let resumed = try await adapter.refresh(source: source, pricing: [], cursorStore: repo, fullScan: false)
+        try expect(resumed.count == 1 && resumed.first?.model == "claude-sonnet-5-5", "a later pass reads only the new summary, with the model the cursor carried (got \(resumed.map(\.model)))")
+        try expect(AdapterRegistry().adapter(for: .pi) is LocalJSONLUsageAdapter, "the adapter is registered")
+    }
+
+    /// Forwards to a real store, and appends to a file once the adapter has taken the file's size:
+    /// what a writer does while a scan is reading.
+    final class AppendingCursorStore: UsageCursorStore, @unchecked Sendable {
+        let base: PersistentUsageRepository
+        var pending: (url: URL, text: String)?
+        init(base: PersistentUsageRepository) { self.base = base }
+        func refreshCursor(source: ToolKind, rawSource: String) -> Double? {
+            if let (url, text) = pending, url.path == rawSource {
+                pending = nil
+                if let handle = try? FileHandle(forWritingTo: url) {
+                    _ = try? handle.seekToEnd()
+                    try? handle.write(contentsOf: Data(text.utf8))
+                    try? handle.close()
+                }
+            }
+            return base.refreshCursor(source: source, rawSource: rawSource)
+        }
+        func setRefreshCursor(source: ToolKind, rawSource: String, position: Double) { base.setRefreshCursor(source: source, rawSource: rawSource, position: position) }
+        func refreshCursorModel(source: ToolKind, rawSource: String) -> String? { base.refreshCursorModel(source: source, rawSource: rawSource) }
+        func setRefreshCursor(source: ToolKind, rawSource: String, position: Double, model: String?) { base.setRefreshCursor(source: source, rawSource: rawSource, position: position, model: model) }
+    }
+
+    static func jsonlCursorStopsWhereReadingStopped() async throws {
+        let dir = try makeTempDirectory("pi-cursor")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let log = dir.appendingPathComponent("sessions/--Users-x-app--/2026-12-12T10-00-00-000Z_s-0001.jsonl")
+        try FileManager.default.createDirectory(at: log.deletingLastPathComponent(), withIntermediateDirectories: true)
+        func size() -> Int64 { (try? FileManager.default.attributesOfItem(atPath: log.path)[.size] as? NSNumber)?.int64Value ?? -1 }
+        func append(_ text: String) throws {
+            let handle = try FileHandle(forWritingTo: log)
+            try handle.seekToEnd()
+            try handle.write(contentsOf: Data(text.utf8))
+            try handle.close()
+        }
+        let adapter = AdapterRegistry().adapter(for: .pi) as! LocalJSONLUsageAdapter
+        let source = UsageSource(tool: .pi, name: "Pi", accountId: "a", apiKeyIdentity: "k", localLogPath: dir.path + "/sessions/**/*.jsonl")
+        let repo = PersistentUsageRepository(dbURL: dir.appendingPathComponent("usage.sqlite"))
+        let header = #"{"type":"session","version":3,"id":"s-0001","timestamp":"2026-12-12T10:00:00.000Z","cwd":"/Users/x/app"}"#
+        let first = piAssistantLine(input: 900, time: 1_797_069_602_000)
+        let second = piAssistantLine(input: 450, time: 1_797_069_610_000)
+
+        // A line still being written is left for the next pass, which reads it whole.
+        try (header + "\n" + first + "\n" + second.prefix(80)).write(to: log, atomically: true, encoding: .utf8)
+        let partial = try await adapter.refresh(source: source, pricing: [], cursorStore: repo, fullScan: false)
+        try expect(partial.count == 1 && repo.refreshCursor(source: .pi, rawSource: log.path) == Double(size() - 80), "the cursor stops before an unfinished line (got \(partial.count), \(String(describing: repo.refreshCursor(source: .pi, rawSource: log.path))))")
+        try append(String(second.dropFirst(80)) + "\n")
+        let finished = try await adapter.refresh(source: source, pricing: [], cursorStore: repo, fullScan: false)
+        try expect(finished.map(\.inputTokens) == [450] && repo.refreshCursor(source: .pi, rawSource: log.path) == Double(size()), "the finished line is read once")
+
+        // Lines appended while the file is read: the cursor and its model describe the same byte.
+        let store = AppendingCursorStore(base: repo)
+        store.pending = (log, #"{"type":"compaction","id":"c1","parentId":"b1","timestamp":"2026-12-12T10:20:00.000Z","summary":"s","firstKeptEntryId":"a1","tokensBefore":50000,"usage":{"input":40000,"output":900,"cacheRead":0,"cacheWrite":0,"cost":{"total":0}}}"# + "\n" + #"{"type":"model_change","id":"d1","parentId":"c1","timestamp":"2026-12-12T10:21:00.000Z","provider":"openai","modelId":"gpt-6.2-sol"}"# + "\n")
+        let during = try await adapter.refresh(source: source, pricing: [], cursorStore: store, fullScan: false)
+        try expect(during.map(\.model) == ["claude-opus-5-5"] && repo.refreshCursor(source: .pi, rawSource: log.path) == Double(size()) && repo.refreshCursorModel(source: .pi, rawSource: log.path) == "openai\u{1F}gpt-6.2-sol", "lines appended during a read are read, and the cursor is past them")
+        let after = try await adapter.refresh(source: source, pricing: [], cursorStore: repo, fullScan: false)
+        try expect(after.isEmpty, "the summary isn't read again with a later model (got \(after.map(\.model)))")
+
+        // Pi's format migration rewrites a session in place and can make it shorter.
+        let hook = #"{"type":"message","id":"h1","parentId":"d1","timestamp":"2026-12-12T10:22:00.000Z","message":{"role":"hookMessage","content":"x","display":true,"timestamp":1797070920000}}"#
+        try append(String(repeating: hook + "\n", count: 30))
+        _ = try await adapter.refresh(source: source, pricing: [], cursorStore: repo, fullScan: false)
+        let migrated = try String(contentsOf: log, encoding: .utf8).replacingOccurrences(of: #""role":"hookMessage""#, with: #""role":"custom""#)
+        try migrated.write(to: log, atomically: false, encoding: .utf8)
+        try append(piAssistantLine(input: 21, time: 1_797_071_000_000) + "\n")
+        let rewritten = try await adapter.refresh(source: source, pricing: [], cursorStore: repo, fullScan: false)
+        try expect(rewritten.contains { $0.inputTokens == 21 } && rewritten.count == 4, "a rewritten file is read again from the start (got \(rewritten.map(\.inputTokens)))")
+        // Shorter than the old cursor even with the new line: read again too.
+        _ = try await adapter.refresh(source: source, pricing: [], cursorStore: repo, fullScan: false)
+        try (header + "\n" + piAssistantLine(input: 33, time: 1_797_071_100_000) + "\n").write(to: log, atomically: false, encoding: .utf8)
+        let shrunk = try await adapter.refresh(source: source, pricing: [], cursorStore: repo, fullScan: false)
+        try expect(shrunk.map(\.inputTokens) == [33], "a file shorter than its cursor is read again (got \(shrunk.map(\.inputTokens)))")
+    }
+
+    static func piIsPricedForUpgradingUsers() throws {
+        let known = Set(ToolKind.allCases.filter { $0 != .pi }.map(\.rawValue)).union(["QoderCN"])
+        let seeded = UsageStore.defaultPricingForNewlySeenTools(knownTools: known)
+        try expect(!seeded.isEmpty && Set(seeded.map(\.tool)) == [.pi] && seeded.contains { $0.model == "claude-opus-5.5" }, "an upgrade seeds Pi's rows")
+        let defaults = UsageStore.defaultPricing()
+        for row in defaults where row.tool == .pi {
+            try expect(!defaults.contains { $0.tool != .pi && $0.model == row.model }, "\(row.model) is priced by another tool's row already, so Pi's row would never be merged")
+        }
+        let record = UsageRecord(source: .pi, accountId: "a", apiKeyHash: "openai", model: "gpt-6.2-sol", timestamp: Date(), inputTokens: 1_000_000, outputTokens: 1_000_000, cacheTokens: 0, rawSource: "r")
+        try expect(PricingEngine.estimate(record: record, pricing: defaults) == 12, "a model another tool prices is priced by that row")
     }
 
     // MARK: - Model names

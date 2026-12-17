@@ -1,7 +1,7 @@
 //go:build !desktop
 
 // Command TokenScopeExport collects AI coding-tool token usage on this computer (Claude Code,
-// Claude Desktop's Cowork, Codex, OpenCode, Antigravity, MiniMax Code, Kimi Code) into one
+// Claude Desktop's Cowork, Codex, OpenCode, Antigravity, MiniMax Code, Kimi Code, Pi) into one
 // TokenScope backup file that the TokenScope Mac app imports from Export / Import → Import backup….
 package main
 
@@ -22,7 +22,7 @@ func (m *multiFlag) String() string     { return strings.Join(*m, ", ") }
 func (m *multiFlag) Set(v string) error { *m = append(*m, v); return nil }
 
 func main() {
-	var claudeDirs, codexDirs, openCodeDBs, antigravityDirs, miniMaxDirs, kimiDirs multiFlag
+	var claudeDirs, codexDirs, openCodeDBs, antigravityDirs, miniMaxDirs, kimiDirs, piDirs multiFlag
 	out := flag.String("out", "", "output file or folder (default: next to this program)")
 	label := flag.String("label", "", `account label stored on every record (default "Windows · <computer name>")`)
 	pricingPath := flag.String("pricing", "", "pricing table: pricing.json or a TokenScope full backup (default: pricing.json next to this program)")
@@ -32,11 +32,12 @@ func main() {
 	flag.Var(&antigravityDirs, "antigravity", "extra Antigravity folder to read: a .gemini folder, an app-data or conversations folder, or one conversation .db (repeatable)")
 	flag.Var(&miniMaxDirs, "minimax", "extra MiniMax Code data folder (like .minimax) or runtime-state.sqlite to read (repeatable)")
 	flag.Var(&kimiDirs, "kimi", "extra Kimi Code home folder (like .kimi-code, holding sessions) to read (repeatable)")
-	noDefaults := flag.Bool("no-defaults", false, "read only the folders given with -claude / -codex / -opencode / -antigravity / -minimax / -kimi")
+	flag.Var(&piDirs, "pi", "extra Pi sessions folder (like .pi/agent/sessions) to read; every .jsonl below it is a session (repeatable)")
+	noDefaults := flag.Bool("no-defaults", false, "read only the folders given with -claude / -codex / -opencode / -antigravity / -minimax / -kimi / -pi")
 	noPause := flag.Bool("no-pause", false, "exit without waiting for Enter")
 	flag.Parse()
 
-	extra := extraLocations{claude: claudeDirs, codex: codexDirs, openCode: openCodeDBs, antigravity: antigravityDirs, miniMax: miniMaxDirs, kimi: kimiDirs}
+	extra := extraLocations{claude: claudeDirs, codex: codexDirs, openCode: openCodeDBs, antigravity: antigravityDirs, miniMax: miniMaxDirs, kimi: kimiDirs, pi: piDirs}
 	code := run(*out, *label, *pricingPath, extra, *noDefaults, !*noPause)
 	if !*noPause {
 		fmt.Print("\n按回车键退出…")
@@ -47,7 +48,7 @@ func main() {
 
 // extraLocations are the folders and databases given on the command line, per tool.
 type extraLocations struct {
-	claude, codex, openCode, antigravity, miniMax, kimi []string
+	claude, codex, openCode, antigravity, miniMax, kimi, pi []string
 }
 
 func run(out, label, pricingPath string, extra extraLocations, noDefaults, interactive bool) int {
@@ -82,6 +83,9 @@ func run(out, label, pricingPath string, extra extraLocations, noDefaults, inter
 	}
 	for _, dir := range extra.kimi {
 		locations = append(locations, Location{"Kimi Code", kindKimi, dir})
+	}
+	for _, dir := range extra.pi {
+		locations = append(locations, Location{"Pi", kindPi, dir})
 	}
 	locations = dedupeLocations(locations)
 

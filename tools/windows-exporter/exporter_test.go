@@ -5,9 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -833,11 +836,444 @@ func TestDefaultPricesCoverTheNewToolsAndNotQoderCN(t *testing.T) {
 	for _, p := range defaultPrices {
 		tools[p.Tool]++
 	}
-	if tools["QoderCN"] != 0 || tools["MiniMaxCode"] != 12 || tools["KimiCode"] != 15 {
+	if tools["QoderCN"] != 0 || tools["MiniMaxCode"] != 12 || tools["KimiCode"] != 15 || tools["Pi"] != 12 {
 		t.Errorf("rows per tool: %v", tools)
+	}
+	// TokenScopeCore's `piIsPricedForUpgradingUsers`: Pi's rows price only models no other tool's
+	// row prices, and a model another tool prices is priced by that row.
+	for _, p := range catalogV4 {
+		if p.Tool != "Pi" || slices.ContainsFunc(defaultPrices, func(o Price) bool { return o.Tool != "Pi" && o.Model == p.Model }) {
+			t.Errorf("%+v: not Pi's, or priced by another tool's row already", p)
+		}
+	}
+	if cost := estimateCost(defaultPrices, Record{Source: "Pi", Model: "gpt-6.2-sol", InputTokens: 1_000_000, OutputTokens: 1_000_000}); cost != 12 {
+		t.Errorf("gpt-6.2-sol is priced by Codex's row: %v", cost)
 	}
 	cost := estimateCost(defaultPrices, Record{Source: "KimiCode", Model: "kimi-for-coding", InputTokens: 1_000_000, OutputTokens: 1_000_000})
 	if math.Abs(cost-4.95) > 1e-9 {
 		t.Errorf("kimi-for-coding is priced as kimi-k2.7-code: %v", cost)
+	}
+}
+
+// piAssistantLine is TokenScopeCore's `piAssistantLine` fixture: an assistant reply as Pi writes it.
+func piAssistantLine(model, provider string, input, output, cacheRead, cacheWrite int, cost string, ms int64) string {
+	return fmt.Sprintf(`{"type":"message","id":"a1b2c3d4","parentId":"9f8e7d6c","timestamp":"2026-12-12T10:00:00.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Done."}],"api":"anthropic-messages","provider":%q,"model":%q,"usage":{"input":%d,"output":%d,"cacheRead":%d,"cacheWrite":%d,"totalTokens":%d,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":%s}},"stopReason":"stop","timestamp":%d}}`,
+		provider, model, input, output, cacheRead, cacheWrite, input+output+cacheRead+cacheWrite, cost, ms)
+}
+
+func piReply(input int, ms int64) string {
+	return piAssistantLine("claude-opus-5-5", "anthropic", input, 120, 3_000, 0, "0", ms)
+}
+
+// The lines and expected values are those of TokenScopeCore's `piParserReadsSessionEntries`.
+func TestPiParserReadsSessionEntries(t *testing.T) {
+	path := "/Users/x/.pi/agent/sessions/--Users-x-app--/2026-12-12T10-00-00-000Z_0b8f6d2e-1c3a-4e5f-9a7b-2c4d6e8f0a1b.jsonl"
+	var state piState
+	parse := func(line string) (Record, bool) {
+		return parsePiLine([]byte(line), path, "Windows · TEST", defaultPrices, &state)
+	}
+
+	reply, ok := parse(piAssistantLine("claude-opus-5-5", "anthropic", 634, 120, 3_000, 12, "0.0123", 1_797_069_900_550))
+	if !ok || reply.Source != "Pi" || reply.Model != "claude-opus-5-5" || reply.APIKeyHash != "anthropic" || reply.AccountID != "Windows · TEST" || reply.RawSource != path {
+		t.Fatalf("tool, model, provider and the export's label: %+v", reply)
+	}
+	if reply.InputTokens != 634 || reply.OutputTokens != 120 || reply.CacheTokens != 3_012 || reply.CacheCreationTokens != 12 {
+		t.Errorf("uncached input, output and both cache counts: %+v", reply)
+	}
+	if reply.Timestamp != 1_797_069_900.55 {
+		t.Errorf("the message's own time, in milliseconds: %v", reply.Timestamp)
+	}
+	if reply.DedupeKey != "Pi::request::assistant|anthropic|claude-opus-5-5|1797069900550|634|120|3000|12" {
+		t.Errorf("keyed by content, not by session, path or entry id: %s", reply.DedupeKey)
+	}
+	if reply.EstimatedCost != 0.0123 || state.model != "claude-opus-5-5" {
+		t.Errorf("Pi's own cost is kept (%v) and a reply sets the session's model (%q)", reply.EstimatedCost, state.model)
+	}
+	// No cost from Pi: estimated at claude-opus-5-5's 4 / 20 / 0.2.
+	if r, _ := parse(piReply(1_000, 1_797_069_901_000)); math.Abs(r.EstimatedCost-(1_000*4+120*20+3_000*0.2)/1e6) > 1e-12 {
+		t.Errorf("a reply without a cost is estimated: %v", r.EstimatedCost)
+	}
+
+	if _, ok := parse(`{"type":"model_change","id":"e5f6a7b8","parentId":"a1b2c3d4","timestamp":"2026-12-12T10:05:30.000Z","provider":"openai","modelId":"gpt-6.2-sol"}`); ok || state.model != "gpt-6.2-sol" {
+		t.Errorf("a model change sets the session's model: %q", state.model)
+	}
+	compactionLine := `{"type":"compaction","id":"f6a7b8c9","parentId":"e5f6a7b8","timestamp":"2026-12-12T10:06:00.250Z","summary":"The user asked for X.","firstKeptEntryId":"c3d4e5f6","tokensBefore":50000,"usage":{"input":40000,"output":900,"cacheRead":0,"cacheWrite":0,"totalTokens":40900,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}}}`
+	compaction, ok := parse(compactionLine)
+	if !ok || compaction.Model != "gpt-6.2-sol" || compaction.APIKeyHash != "openai" || compaction.Timestamp != 1_797_069_960.25 {
+		t.Fatalf("a summary is the session's provider's and model's, at the entry's time: %+v", compaction)
+	}
+	if compaction.DedupeKey != "Pi::request::compaction|1797069960250|40000|900|0|0" {
+		t.Errorf("a summary's key leaves out the carried model: %s", compaction.DedupeKey)
+	}
+	if math.Abs(compaction.EstimatedCost-(40_000*2+900*10)/1e6) > 1e-12 {
+		t.Errorf("priced as gpt-6.2-sol: %v", compaction.EstimatedCost)
+	}
+	var fresh piState
+	if unknown, _ := parsePiLine([]byte(compactionLine), path, "acct", nil, &fresh); unknown.Model != "pi" || unknown.APIKeyHash != "local-pi" || unknown.DedupeKey != compaction.DedupeKey {
+		t.Errorf(`with no model known it is "pi", under the same key: %+v`, unknown)
+	}
+	if r, _ := parse(`{"type":"branch_summary","id":"a0b1c2d3","parentId":"f6a7b8c9","timestamp":"2026-12-12T10:07:00.000Z","fromId":"b2c3d4e5","summary":"Tried A.","usage":{"input":1200,"output":80,"cacheRead":0,"cacheWrite":0,"totalTokens":1280,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0.002}}}`); r.DedupeKey != "Pi::request::branch_summary|1797070020000|1200|80|0|0" || r.EstimatedCost != 0.002 {
+		t.Errorf("a branch summary counts: %+v", r)
+	}
+	if _, ok := parse(`{"type":"branch_summary","id":"a0b1c2d4","parentId":"f6a7b8c9","timestamp":"2026-12-12T10:07:00.000Z","fromId":"b2c3d4e5","summary":"Tried B."}`); ok {
+		t.Error("a summary without usage adds nothing")
+	}
+
+	warm, ok := parse(`{"type":"usage","id":"b1c2d3e4","parentId":"a0b1c2d3","timestamp":"2026-12-12T10:08:30.125Z","kind":"cache_warm","provider":"anthropic","model":"claude-sonnet-5-5","usage":{"input":0,"output":0,"cacheRead":50000,"cacheWrite":0,"totalTokens":50000,"cost":{"input":0,"output":0,"cacheRead":0.015,"cacheWrite":0,"total":0.015}}}`)
+	if !ok || warm.Model != "claude-sonnet-5-5" || warm.CacheTokens != 50_000 || warm.EstimatedCost != 0.015 || warm.APIKeyHash != "anthropic" {
+		t.Fatalf("usage entries name their own model and cost: %+v", warm)
+	}
+	if warm.DedupeKey != "Pi::request::usage|cache_warm|anthropic|claude-sonnet-5-5|1797070110125|0|0|50000|0" {
+		t.Errorf("a usage entry is keyed by kind and content: %s", warm.DedupeKey)
+	}
+	if state.model != "gpt-6.2-sol" {
+		t.Errorf("a usage entry doesn't change the session's model: %q", state.model)
+	}
+
+	tool, ok := parse(`{"type":"message","id":"c2d3e4f5","parentId":"b1c2d3e4","timestamp":"2026-12-12T10:09:00.000Z","message":{"role":"toolResult","toolCallId":"call_7","toolName":"codemode","content":[{"type":"text","text":"Script completed"}],"usage":{"input":300,"output":40,"cacheRead":0,"cacheWrite":0,"totalTokens":340,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0.0009}},"isError":false,"timestamp":1797070140000}}`)
+	if !ok || tool.Model != "pi" || tool.DedupeKey != "Pi::request::tool|call_7|1797070140000|300|40|0|0" || tool.EstimatedCost != 0.0009 {
+		t.Errorf(`a tool's own model calls count under "pi": %+v`, tool)
+	}
+
+	for line, why := range map[string]string{
+		`{"type":"session","version":3,"id":"0b8f6d2e-1c3a-4e5f-9a7b-2c4d6e8f0a1b","timestamp":"2026-12-12T10:00:00.000Z","cwd":"/Users/x/app"}`:                                                                                                                    "the header adds nothing",
+		`{"type":"message","id":"d3e4f5a6","parentId":"c2d3e4f5","timestamp":"2026-12-12T10:10:00.000Z","message":{"role":"user","content":"What does \"usage\": mean?","timestamp":1797070200000}}`:                                                                "a user message adds nothing",
+		`{"type":"message","id":"d3e4f5a7","parentId":"c2d3e4f5","timestamp":"2026-12-12T10:10:00.000Z","message":{"role":"toolResult","toolCallId":"call_8","toolName":"bash","content":[{"type":"text","text":"ok"}],"isError":false,"timestamp":1797070200000}}`: "a tool result without usage adds nothing",
+	} {
+		if r, ok := parse(line); ok {
+			t.Errorf("%s: %+v", why, r)
+		}
+	}
+	if _, ok := parse(piAssistantLine("claude-opus-5-5", "anthropic", 0, 0, 0, 0, "0", 1_797_070_260_000)); ok || state.model != "claude-opus-5-5" {
+		t.Errorf("an all-zero reply (aborted before usage) is skipped, but its model is the session's now: %q", state.model)
+	}
+	anonymous, ok := parse(`{"type":"message","id":"e4f5a6b7","parentId":"d3e4f5a6","timestamp":"2026-12-12T10:11:00.000Z","message":{"role":"assistant","content":[],"usage":{"input":5,"output":1,"cacheRead":0,"cacheWrite":0,"totalTokens":6,"cost":{"total":0}},"stopReason":"error","timestamp":1797070260000}}`)
+	if !ok || anonymous.Model != "pi" || anonymous.APIKeyHash != "local-pi" || anonymous.DedupeKey != "Pi::request::assistant|||1797070260000|5|1|0|0" || state.model != "claude-opus-5-5" {
+		t.Errorf(`a reply without a model is "pi" and keeps the session's model: %+v (%q)`, anonymous, state.model)
+	}
+
+	// Lines that pass the cheap gate but carry no usage of their own.
+	if r, ok := parse(`{"type":"message","id":"f5a6b7c8","parentId":"e4f5a6b7","timestamp":"2026-12-12T10:12:00.000Z","message":{"role":"toolResult","toolCallId":"call_9","toolName":"subagent","content":[{"type":"text","text":"done"}],"details":{"results":[{"agent":"scout","usage":{"input":800,"output":60,"cacheRead":0,"cacheWrite":0}}]},"isError":false,"timestamp":1797070320000}}`); ok {
+		t.Errorf("usage inside a tool's details isn't the tool result's own: %+v", r)
+	}
+	if r, ok := parse(`{"type":"custom","customType":"stats","id":"a6b7c8d9","parentId":"f5a6b7c8","timestamp":"2026-12-12T10:12:30.000Z","data":{"usage":{"input":5,"output":1}}}`); ok || state.model != "claude-opus-5-5" {
+		t.Errorf("an extension's custom entry adds nothing and changes no model: %+v (%q)", r, state.model)
+	}
+	// A v1 entry (no id or parentId) is the same request after Pi's migration gives it ids.
+	migrated := strings.Replace(piAssistantLine("claude-opus-5-5", "anthropic", 634, 120, 3_000, 12, "0.0123", 1_797_069_900_550), `"id":"a1b2c3d4","parentId":"9f8e7d6c",`, "", 1)
+	if r, _ := parse(migrated); r.DedupeKey != reply.DedupeKey {
+		t.Errorf("keys don't depend on entry ids: %s", r.DedupeKey)
+	}
+
+	// Anthropic answered with an allowed fallback: Pi names and bills it in responseModel.
+	fallbackLine := strings.Replace(piAssistantLine("claude-fable-5", "anthropic", 2_000, 120, 3_000, 0, "0.05", 1_797_070_400_000), `"model":"claude-fable-5",`, `"model":"claude-fable-5","responseModel":"claude-opus-5",`, 1)
+	if r, _ := parse(fallbackLine); r.Model != "claude-opus-5" || r.DedupeKey != "Pi::request::assistant|anthropic|claude-fable-5|1797070400000|2000|120|3000|0" || r.EstimatedCost != 0.05 || state.model != "claude-fable-5" {
+		t.Errorf("the record names the model that answered; the key and the session keep the requested one: %+v (%q)", r, state.model)
+	}
+	echoedLine := piAssistantLine("gpt-6.2-sol", "openai", 50, 120, 3_000, 0, "0", 1_797_070_410_000)
+	echoedLine = strings.Replace(echoedLine, `"api":"anthropic-messages"`, `"api":"openai-completions"`, 1)
+	echoedLine = strings.Replace(echoedLine, `"model":"gpt-6.2-sol",`, `"model":"gpt-6.2-sol","responseModel":"gpt-6.2-sol-2026-11-01",`, 1)
+	if r, _ := parse(echoedLine); r.Model != "gpt-6.2-sol" {
+		t.Errorf("an OpenAI-style echo of the model isn't a different model: %+v", r)
+	}
+	responseOnly, _ := parse(`{"type":"message","timestamp":"2026-12-12T10:13:00.000Z","message":{"role":"assistant","content":[],"provider":"openai","responseModel":"gpt-6.2-sol","usage":{"input":10,"output":2,"cacheRead":0,"cacheWrite":0},"timestamp":1797070380000}}`)
+	if responseOnly.Model != "gpt-6.2-sol" || responseOnly.DedupeKey != "Pi::request::assistant|openai|gpt-6.2-sol|1797070380000|10|2|0|0" || state.model != "gpt-6.2-sol" {
+		t.Errorf("without a model, responseModel names it: %+v (%q)", responseOnly, state.model)
+	}
+
+	// Times: a missing, boolean or absurd message time falls back to the entry's.
+	for _, bad := range []string{"", `,"timestamp":true`, `,"timestamp":1e20`} {
+		line := `{"type":"message","timestamp":"2026-12-12T10:14:00.500Z","message":{"role":"assistant","content":[],"provider":"p","model":"m","usage":{"input":3,"output":1,"cacheRead":0,"cacheWrite":0}` + bad + "}}"
+		if r, _ := parse(line); r.Timestamp != 1_797_070_440.5 {
+			t.Errorf("message time %q falls back to the entry's: %+v", bad, r)
+		}
+	}
+	// Absurd token counts are a damaged line, never a crash, and the same on every platform.
+	if r, ok := parse(`{"type":"usage","timestamp":"2026-12-12T10:15:00.000Z","kind":"subagent","provider":"p","model":"m","usage":{"input":9223372036854775807,"output":1}}`); ok {
+		t.Errorf("a count past 2^50 skips the line: %+v", r)
+	}
+	if r, ok := parse(`{"type":"usage","timestamp":"2026-12-12T10:15:00.000Z","kind":"subagent","provider":"p","model":"m","usage":{"input":1e19,"output":0}}`); ok {
+		t.Errorf("a count past Int's range reads as 0: %+v", r)
+	}
+	// Entries that don't name everything.
+	bare, _ := parse(`{"type":"usage","timestamp":"2026-12-12T10:16:00.000Z","usage":{"input":7,"output":3}}`)
+	if bare.Model != "pi" || bare.APIKeyHash != "local-pi" || bare.DedupeKey != "Pi::request::usage||||1797070560000|7|3|0|0" {
+		t.Errorf("a usage entry without kind, provider or model: %+v", bare)
+	}
+	if r, _ := parse(`{"type":"message","timestamp":"2026-12-12T10:17:00.000Z","message":{"role":"toolResult","content":[],"usage":{"input":4,"output":2},"timestamp":1797070620000}}`); r.DedupeKey != "Pi::request::tool||1797070620000|4|2|0|0" {
+		t.Errorf("a tool result without a call id: %+v", r)
+	}
+	// A local runtime costs nothing; a zero elsewhere is estimated.
+	local, ok := parse(piAssistantLine("qwen3-coder-30b-a3b", "llama.cpp", 5_000, 120, 3_000, 0, "0", 1_797_070_700_000))
+	ollama, ok2 := parse(piAssistantLine("qwen2.5-coder:7b", "Ollama", 5_000, 120, 3_000, 0, "0", 1_797_070_701_000))
+	if !ok || !ok2 || local.EstimatedCost != 0 || ollama.EstimatedCost != 0 {
+		t.Errorf("llama.cpp and Ollama keep Pi's $0: %+v, %+v", local, ollama)
+	}
+	if r, _ := parse(piAssistantLine("qwen3-coder-30b-a3b", "custom-gpu", 1_000_000, 0, 0, 0, "0", 1_797_070_702_000)); r.EstimatedCost != 3 {
+		t.Errorf("another provider's zero is estimated (here at the fallback): %v", r.EstimatedCost)
+	}
+	// A summary takes the session's provider too, so a local session's summary costs nothing.
+	if _, ok := parse(`{"type":"model_change","timestamp":"2026-12-12T10:18:00.000Z","provider":"llama.cpp","modelId":"qwen3-coder-30b-a3b"}`); ok || state.provider != "llama.cpp" || state.model != "qwen3-coder-30b-a3b" {
+		t.Errorf("a model change carries its provider: %+v", state)
+	}
+	localSummary, ok := parse(`{"type":"compaction","timestamp":"2026-12-12T10:19:00.000Z","summary":"s","firstKeptEntryId":"x","tokensBefore":60000,"usage":{"input":50000,"output":800,"cacheRead":0,"cacheWrite":0,"cost":{"total":0}}}`)
+	if !ok || localSummary.Model != "qwen3-coder-30b-a3b" || localSummary.APIKeyHash != "llama.cpp" || localSummary.EstimatedCost != 0 || localSummary.DedupeKey != "Pi::request::compaction|1797070740000|50000|800|0|0" {
+		t.Errorf("a local session's summary costs nothing: %+v", localSummary)
+	}
+	// A carry without a provider clears it; a usage-less reply carries both.
+	parse(`{"type":"model_change","timestamp":"2026-12-12T10:20:00.000Z","modelId":"m2"}`)
+	if r, _ := parse(`{"type":"compaction","timestamp":"2026-12-12T10:21:00.000Z","usage":{"input":10,"output":1}}`); state.provider != "" || r.Model != "m2" || r.APIKeyHash != "local-pi" {
+		t.Errorf("a model change without a provider clears it: %+v (%+v)", r, state)
+	}
+	parse(`{"type":"message","timestamp":"2026-12-12T10:22:00.000Z","message":{"role":"assistant","provider":"ollama","model":"m3","content":[],"stopReason":"aborted","usage":null}}`)
+	if r, _ := parse(`{"type":"compaction","timestamp":"2026-12-12T10:23:00.000Z","usage":{"input":10,"output":1}}`); r.Model != "m3" || r.APIKeyHash != "ollama" || r.EstimatedCost != 0 {
+		t.Errorf("a reply without usage carries its provider and model: %+v", r)
+	}
+
+	// A message without its own time takes the entry's; one with neither is skipped.
+	if r, _ := parse(`{"type":"message","timestamp":"2026-12-12T10:12:00.000Z","message":{"role":"assistant","model":"m","usage":{"input":1}}}`); r.Timestamp != 1_797_070_320 || r.DedupeKey != "Pi::request::assistant||m|1797070320000|1|0|0|0" {
+		t.Errorf("the entry's time: %+v", r)
+	}
+	if _, ok := parse(`{"type":"message","message":{"role":"assistant","model":"m","usage":{"input":1}}}`); ok {
+		t.Error("a record without a time is skipped")
+	}
+}
+
+// TokenScopeCore's `piSessionDirectoriesFollowPiSettings`, plus the Windows path forms Pi accepts.
+func TestPiSessionDirsFollowPiSettings(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("PI_CODING_AGENT_SESSION_DIR", "")
+	t.Setenv("PI_CODING_AGENT_DIR", "")
+	defaultDir := filepath.Join(home, ".pi", "agent", "sessions")
+	if got := piSessionDirs(home); !slices.Equal(got, []string{defaultDir}) {
+		t.Errorf("the default session folder: %v", got)
+	}
+	if !slices.Contains(commonLocations(home), Location{"Pi", kindPi, defaultDir}) {
+		t.Error("the default locations read Pi")
+	}
+	custom := filepath.Join(home, "custom-agent")
+	t.Setenv("PI_CODING_AGENT_SESSION_DIR", "~/pi-sessions")
+	t.Setenv("PI_CODING_AGENT_DIR", custom)
+	if got := piSessionDirs(home); !slices.Equal(got, []string{filepath.Join(home, "pi-sessions"), filepath.Join(custom, "sessions"), defaultDir}) {
+		t.Errorf("the variables come first, and the default folder stays: %v", got)
+	}
+	t.Setenv("PI_CODING_AGENT_DIR", "")
+	t.Setenv("PI_CODING_AGENT_SESSION_DIR", defaultDir+string(filepath.Separator))
+	if got := piSessionDirs(home); len(got) != 1 {
+		t.Errorf("a folder named twice is read once: %v", got)
+	}
+	t.Setenv("PI_CODING_AGENT_SESSION_DIR", "relative/sessions")
+	t.Setenv("PI_CODING_AGENT_DIR", "agent")
+	if got := piSessionDirs(home); !slices.Equal(got, []string{defaultDir}) {
+		t.Errorf("relative variables are skipped: %v", got)
+	}
+	t.Setenv("PI_CODING_AGENT_SESSION_DIR", "")
+	t.Setenv("PI_CODING_AGENT_DIR", "")
+
+	settings := filepath.Join(home, ".pi", "agent", "settings.json")
+	writeLines(t, settings, `{"theme":"dark","sessionDir":"~/archive/pi"}`)
+	if got := piSessionDirs(home); !slices.Equal(got, []string{filepath.Join(home, "archive", "pi"), defaultDir}) {
+		t.Errorf("settings.json's sessionDir is read: %v", got)
+	}
+	writeLines(t, settings, "\ufeff"+`{"sessionDir":"`+strings.ReplaceAll(filepath.Join(home, "elsewhere"), `\`, `\\`)+`"}`)
+	if got := piSessionDirs(home); !slices.Equal(got, []string{filepath.Join(home, "elsewhere"), defaultDir}) {
+		t.Errorf("an absolute sessionDir, in a file with a byte-order mark: %v", got)
+	}
+	writeLines(t, settings, `{"sessionDir":"local-sessions"}`)
+	if got := piSessionDirs(home); !slices.Equal(got, []string{defaultDir}) {
+		t.Errorf("a relative sessionDir belongs to each project and is skipped: %v", got)
+	}
+	// A file URL is read as its path (file:///C:/… on Windows).
+	shared := filepath.Join(home, "pi sessions")
+	slashed := filepath.ToSlash(shared)
+	if !strings.HasPrefix(slashed, "/") {
+		slashed = "/" + slashed
+	}
+	writeLines(t, settings, `{"sessionDir":"`+(&url.URL{Scheme: "file", Path: slashed}).String()+`"}`)
+	if got := piSessionDirs(home); !slices.Equal(got, []string{shared, defaultDir}) {
+		t.Errorf("a file URL is read as its path: %v", got)
+	}
+	if runtime.GOOS != "windows" {
+		if got := piAbsolutePath("file:///Volumes/Shared/pi%20sessions", home, false); got != "/Volumes/Shared/pi sessions" {
+			t.Errorf("a percent-encoded file URL: %q", got)
+		}
+	}
+	// The custom agent dir's own settings.json is read too, before its sessions folder.
+	if err := os.Remove(settings); err != nil {
+		t.Fatal(err)
+	}
+	moved := filepath.Join(home, "srv", "pi")
+	writeLines(t, filepath.Join(custom, "settings.json"), `{"sessionDir":"`+strings.ReplaceAll(moved, `\`, `\\`)+`"}`)
+	t.Setenv("PI_CODING_AGENT_DIR", custom)
+	if got := piSessionDirs(home); !slices.Equal(got, []string{moved, filepath.Join(custom, "sessions"), defaultDir}) {
+		t.Errorf("every agent dir's settings are read: %v", got)
+	}
+	t.Setenv("PI_CODING_AGENT_DIR", "")
+
+	for path, want := range map[string]string{
+		"/c/Users/me/pi":    `C:\Users\me\pi`,
+		"/mnt/d/pi":         `D:\pi`,
+		"/cygdrive/e/x/y":   `E:\x\y`,
+		"/c":                `C:\`,
+		"//server/share/pi": "//server/share/pi",
+		`C:\Users\me\pi`:    `C:\Users\me\pi`,
+		"/opt/pi":           "/opt/pi",
+		"~":                 home,
+		`~\pi`:              filepath.Join(home, "pi"),
+		" ~/pi ":            filepath.Join(home, "pi"),
+	} {
+		if got := piExpandPath(path, home, true); got != want {
+			t.Errorf("on Windows %q => %q, want %q", path, got, want)
+		}
+	}
+	if got := piExpandPath("/c/Users/me/pi", home, false); got != "/c/Users/me/pi" {
+		t.Errorf("a drive path is only converted on Windows: %q", got)
+	}
+	windows := runtime.GOOS == "windows"
+	for _, relative := range []string{"", "  ", "pi-sessions", "./pi", "~user/pi", "file://", "file:relative"} {
+		if got := piAbsolutePath(relative, home, windows); got != "" {
+			t.Errorf("%q isn't an absolute folder: %q", relative, got)
+		}
+	}
+	if windows {
+		// Rooted without a drive: on the home folder's drive, as Node's path.win32 resolves it.
+		volume := filepath.VolumeName(home)
+		for path, want := range map[string]string{
+			`\pi-sessions`:         volume + `\pi-sessions`,
+			"/pi-sessions/x":       volume + `\pi-sessions\x`,
+			`\\server\share\pi`:    `\\server\share\pi`,
+			"file:///D:/pi%20x":    `D:\pi x`,
+			"file://server/share/": `\\server\share\`,
+		} {
+			if got := piAbsolutePath(path, home, true); got != want {
+				t.Errorf("on Windows %q => %q, want %q", path, got, want)
+			}
+		}
+	}
+
+	// Pi lists project folders that are links; a walk doesn't enter them.
+	sessions := defaultDir
+	if err := os.MkdirAll(filepath.Join(sessions, "--Users-x-app--"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	elsewhere := filepath.Join(home, "elsewhere", "project")
+	writeLines(t, filepath.Join(elsewhere, "2026-12-12T10-00-00-000Z_linked.jsonl"), "{}")
+	if err := os.Symlink(elsewhere, filepath.Join(sessions, "--Users-x-linked--")); err != nil {
+		t.Skipf("symbolic links aren't permitted here: %v", err)
+	}
+	if got := piLinkedFolders(sessions); !slices.Equal(got, []string{filepath.Join(sessions, "--Users-x-linked--")}) {
+		t.Errorf("a linked project folder is listed: %v", got)
+	}
+	files, found, err := jsonlFiles(Location{"Pi", kindPi, sessions}, map[string]bool{}, false)
+	if err != nil || !found || !slices.Equal(files, []string{filepath.Join(sessions, "--Users-x-linked--", "2026-12-12T10-00-00-000Z_linked.jsonl")}) {
+		t.Errorf("and its sessions are found, through the link: %v (%v)", files, err)
+	}
+}
+
+// A folder read from that is itself a link (a sessions folder moved to another drive and linked
+// back) is read like a folder, for every JSONL source, and its files keep the path through the link,
+// as on the Mac.
+func TestJSONLRootsThroughLinks(t *testing.T) {
+	dir := t.TempDir()
+	real := filepath.Join(dir, "real")
+	session := filepath.Join("--Users-x-app--", "2026-12-12T10-00-00-000Z_s-0001.jsonl")
+	writeLines(t, filepath.Join(real, session), piReply(900, 1_797_069_602_000))
+	writeLines(t, filepath.Join(real, "top.jsonl"), piReply(901, 1_797_069_603_000))
+	link := filepath.Join(dir, "sessions")
+	if err := os.Symlink(real, link); err != nil {
+		t.Skipf("symbolic links aren't permitted here: %v", err)
+	}
+	records, results := collect([]Location{{"Pi", kindPi, link}}, options{account: "Windows · TEST"})
+	if len(records) != 2 || !results[0].Found || results[0].Files != 2 || results[0].Err != nil {
+		t.Fatalf("a linked sessions folder is read: %+v, %+v", records, results)
+	}
+	if records[0].RawSource != filepath.Join(link, session) || records[1].RawSource != filepath.Join(link, "top.jsonl") {
+		t.Errorf("files keep the path through the link: %q, %q", records[0].RawSource, records[1].RawSource)
+	}
+	for kind, want := range map[locationKind][]string{
+		kindClaude: {filepath.Join(link, session), filepath.Join(link, "top.jsonl")},
+		kindZCode:  {filepath.Join(link, "top.jsonl")}, // not recursive
+	} {
+		files, found, err := jsonlFiles(Location{"", kind, link}, map[string]bool{}, false)
+		if err != nil || !found || !slices.Equal(files, want) {
+			t.Errorf("kind %d: %v, %v, %v", kind, files, found, err)
+		}
+	}
+}
+
+// piInt reads a token count as TokenScopeCore's `LocalUsageParser.int` reads the NSNumber
+// JSONSerialization makes of it (values checked against Foundation).
+func TestPiTokenCountsReadAsFoundationDoes(t *testing.T) {
+	for literal, want := range map[string]int64{
+		"0": 0, "5": 5, "3.7": 3, "-3.7": -3, "1e3": 1000, "5.0": 5, "1125899906842625": 1125899906842625,
+		"9.2e18": 9_200_000_000_000_000_000, "9.21e18": 9_210_000_000_000_000_000, "9223372036854775807": math.MaxInt64,
+		"9223372036854775808": 0, "18446744073709551615": 0, "18446744073709551616": 0, "9.3e18": 0, "1e19": 0,
+		"-9223372036854775808": math.MinInt64, "-9223372036854775809": 0, "-9.21e18": -9_210_000_000_000_000_000, "-1e19": 0,
+		"1.5e-400": 0, "0.9999999999999999999": 1, "9007199254740993": 9007199254740993, "9007199254740993.0": 9007199254740992,
+		"12345678901234567890.5": 0, "true": 1, "false": 0, `"12"`: 12, `"1e3"`: 0, `" 12"`: 0, "null": 0,
+	} {
+		object, ok := piParseObject([]byte(`{"v":` + literal + `}`))
+		if !ok {
+			t.Errorf("%s: not parsed", literal)
+		} else if got := piInt(object["v"]); got != want {
+			t.Errorf("%s => %d, want %d", literal, got, want)
+		}
+	}
+	for _, line := range []string{`{"v":1e400}`, `{"v":[1e309]}`, `{"a":1} {"b":2}`, `{"a":1}}`} {
+		if _, ok := piParseObject([]byte(line)); ok {
+			t.Errorf("%s: parsed", line)
+		}
+	}
+	if _, ok := piParseObject([]byte("{\"a\":1}\r")); !ok {
+		t.Error("a line ending in CRLF")
+	}
+}
+
+// TokenScopeCore's `piAdapterCountsForksOnceAndResumesWithTheModel`, read the exporter's way: every
+// file whole on each run.
+func TestCollectPiCountsForksOnce(t *testing.T) {
+	sessions := filepath.Join(t.TempDir(), "sessions")
+	parentPath := filepath.Join(sessions, "--Users-x-app--", "2026-12-12T10-00-00-000Z_parent-0001.jsonl")
+	system := `{"type":"message","id":"a0a0a0a0","parentId":null,"timestamp":"2026-12-12T10:00:00.000Z","message":{"role":"system","content":"","sections":{"preamble":"You are a coding agent."},"timestamp":1797069600000}}`
+	user := `{"type":"message","id":"b0b0b0b0","parentId":"a0a0a0a0","timestamp":"2026-12-12T10:00:01.000Z","message":{"role":"user","content":"Fix the bug.","timestamp":1797069601000}}`
+	first := piReply(900, 1_797_069_602_000)
+	second := piAssistantLine("claude-sonnet-5-5", "anthropic", 400, 120, 3_000, 0, "0", 1_797_069_610_000)
+	parent := []string{`{"type":"session","version":3,"id":"parent-0001","timestamp":"2026-12-12T10:00:00.000Z","cwd":"/Users/x/app"}`, system, user, first, second}
+	writeLines(t, parentPath, parent...)
+	// `/fork` and `--fork` copy the parent's entries verbatim into a new session's file.
+	writeLines(t, filepath.Join(sessions, "--Users-x-other--", "2026-12-12T11-00-00-000Z_fork-0002.jsonl"),
+		`{"type":"session","version":3,"id":"fork-0002","timestamp":"2026-12-12T11:00:00.000Z","cwd":"/Users/x/other","parentSession":"/Users/x/.pi/agent/sessions/--Users-x-app--/2026-12-12T10-00-00-000Z_parent-0001.jsonl"}`,
+		system, user, first, second, piReply(77, 1_797_073_200_000))
+	writeLines(t, filepath.Join(sessions, "notes.txt"), first)
+	locations := []Location{{"Pi", kindPi, sessions}, {"Pi", kindPi, filepath.Join(sessions, "..", "missing")}}
+	records, results := collect(locations, options{account: "Windows · TEST"})
+	if len(records) != 3 {
+		t.Fatalf("three requests: a fork's copies are its parent's records again; got %d: %+v", len(records), records)
+	}
+	if results[0].Files != 2 || results[0].Records != 3 || !results[0].Found || results[1].Found {
+		t.Errorf("results: %+v", results)
+	}
+	want := map[string]string{
+		"Pi::request::assistant|anthropic|claude-opus-5-5|1797069602000|900|120|3000|0":   "claude-opus-5-5",
+		"Pi::request::assistant|anthropic|claude-sonnet-5-5|1797069610000|400|120|3000|0": "claude-sonnet-5-5",
+		"Pi::request::assistant|anthropic|claude-opus-5-5|1797073200000|77|120|3000|0":    "claude-opus-5-5",
+	}
+	for _, r := range records {
+		if want[r.DedupeKey] != r.Model {
+			t.Errorf("unexpected record: %+v", r)
+		}
+	}
+
+	compaction := `{"type":"compaction","id":"c0c0c0c0","parentId":"b2b2b2b2","timestamp":"2026-12-12T10:30:00.000Z","summary":"s","firstKeptEntryId":"b0b0b0b0","tokensBefore":90000,"usage":{"input":30000,"output":700,"cacheRead":0,"cacheWrite":0,"totalTokens":30700,"cost":{"total":0.08}}}`
+	writeLines(t, parentPath, append(parent, compaction)...)
+	records, _ = collect(locations, options{account: "Windows · TEST"})
+	var summary *Record
+	for i := range records {
+		if records[i].DedupeKey == "Pi::request::compaction|1797071400000|30000|700|0|0" {
+			summary = &records[i]
+		}
+	}
+	if len(records) != 4 || summary == nil || summary.Model != "claude-sonnet-5-5" || summary.APIKeyHash != "anthropic" || summary.EstimatedCost != 0.08 {
+		t.Errorf("a later summary takes the provider and model its file's latest reply set: %+v", records)
 	}
 }

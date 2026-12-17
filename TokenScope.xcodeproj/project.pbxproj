@@ -90,8 +90,10 @@
 		D0DE00000000000000000036 /* AntigravityUsageAdapter.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0DE00000000000000000016 /* AntigravityUsageAdapter.swift */; };
 		D0DE0000000000000000002B /* MiniMaxCodeUsageAdapter.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0DE0000000000000000001B /* MiniMaxCodeUsageAdapter.swift */; };
 		D0DE0000000000000000002C /* KimiCodeUsage.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0DE0000000000000000001C /* KimiCodeUsage.swift */; };
+		D0DE0000000000000000002D /* PiUsage.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0DE0000000000000000001D /* PiUsage.swift */; };
 		D0DE0000000000000000003B /* MiniMaxCodeUsageAdapter.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0DE0000000000000000001B /* MiniMaxCodeUsageAdapter.swift */; };
 		D0DE0000000000000000003C /* KimiCodeUsage.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0DE0000000000000000001C /* KimiCodeUsage.swift */; };
+		D0DE0000000000000000003D /* PiUsage.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0DE0000000000000000001D /* PiUsage.swift */; };
 		D0DE00000000000000000028 /* UsageSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0DE00000000000000000018 /* UsageSync.swift */; };
 		D0DE00000000000000000038 /* UsageSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0DE00000000000000000018 /* UsageSync.swift */; };
 		D0DE00000000000000000027 /* WebDAVClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0DE00000000000000000017 /* WebDAVClient.swift */; };
@@ -206,6 +208,7 @@
 		D0DE00000000000000000016 /* AntigravityUsageAdapter.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AntigravityUsageAdapter.swift; path = Sources/TokenScopeCore/Adapters/AntigravityUsageAdapter.swift; sourceTree = SOURCE_ROOT; };
 		D0DE0000000000000000001B /* MiniMaxCodeUsageAdapter.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MiniMaxCodeUsageAdapter.swift; path = Sources/TokenScopeCore/Adapters/MiniMaxCodeUsageAdapter.swift; sourceTree = SOURCE_ROOT; };
 		D0DE0000000000000000001C /* KimiCodeUsage.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = KimiCodeUsage.swift; path = Sources/TokenScopeCore/Adapters/KimiCodeUsage.swift; sourceTree = SOURCE_ROOT; };
+		D0DE0000000000000000001D /* PiUsage.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PiUsage.swift; path = Sources/TokenScopeCore/Adapters/PiUsage.swift; sourceTree = SOURCE_ROOT; };
 		D0DE00000000000000000018 /* UsageSync.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = UsageSync.swift; path = Sources/TokenScopeCore/Services/UsageSync.swift; sourceTree = SOURCE_ROOT; };
 		D0DE00000000000000000017 /* WebDAVClient.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = WebDAVClient.swift; path = Sources/TokenScopeCore/Services/WebDAVClient.swift; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
@@ -375,6 +378,7 @@
 				D0DE00000000000000000016 /* AntigravityUsageAdapter.swift */,
 				D0DE0000000000000000001B /* MiniMaxCodeUsageAdapter.swift */,
 				D0DE0000000000000000001C /* KimiCodeUsage.swift */,
+				D0DE0000000000000000001D /* PiUsage.swift */,
 				D0DE00000000000000000018 /* UsageSync.swift */,
 				D0DE00000000000000000017 /* WebDAVClient.swift */,
 			);
@@ -607,6 +611,7 @@
 				D0DE00000000000000000026 /* AntigravityUsageAdapter.swift in Sources */,
 				D0DE0000000000000000002B /* MiniMaxCodeUsageAdapter.swift in Sources */,
 				D0DE0000000000000000002C /* KimiCodeUsage.swift in Sources */,
+				D0DE0000000000000000002D /* PiUsage.swift in Sources */,
 				D0DE00000000000000000028 /* UsageSync.swift in Sources */,
 				D0DE00000000000000000027 /* WebDAVClient.swift in Sources */,
 			);
@@ -661,6 +666,7 @@
 				D0DE00000000000000000036 /* AntigravityUsageAdapter.swift in Sources */,
 				D0DE0000000000000000003B /* MiniMaxCodeUsageAdapter.swift in Sources */,
 				D0DE0000000000000000003C /* KimiCodeUsage.swift in Sources */,
+				D0DE0000000000000000003D /* PiUsage.swift in Sources */,
 				D0DE00000000000000000038 /* UsageSync.swift in Sources */,
 				D0DE00000000000000000037 /* WebDAVClient.swift in Sources */,
 			);
@@ -761,7 +767,7 @@
 				INSTALL_PATH = "$(LOCAL_LIBRARY_DIR)/Frameworks";
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks @loader_path/Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.1.25;
+				MARKETING_VERSION = 1.1.26;
 				ONLY_ACTIVE_ARCH = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = com.tokenscope.core;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -786,7 +792,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks @loader_path/../Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.1.25;
+				MARKETING_VERSION = 1.1.26;
 				ONLY_ACTIVE_ARCH = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = com.tokenscope.tests;
 				SDKROOT = macosx;
@@ -815,7 +821,7 @@
 				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright © 2026 TokenScope.";
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.1.25;
+				MARKETING_VERSION = 1.1.26;
 				ONLY_ACTIVE_ARCH = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = com.tokenscope.app;
 				PRODUCT_NAME = TokenScope;
@@ -838,7 +844,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = "Config/TokenScopeWidgets-Info.plist";
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.1.25;
+				MARKETING_VERSION = 1.1.26;
 				ONLY_ACTIVE_ARCH = YES;
 				OTHER_SWIFT_FLAGS = "$(inherited) -D WIDGET_EXTENSION_DIRECT_CORE";
 				PRODUCT_BUNDLE_IDENTIFIER = com.tokenscope.app.TokenScopeWidgetsExtension;
@@ -868,7 +874,7 @@
 				INSTALL_PATH = "$(LOCAL_LIBRARY_DIR)/Frameworks";
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks @loader_path/Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.1.25;
+				MARKETING_VERSION = 1.1.26;
 				ONLY_ACTIVE_ARCH = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = com.tokenscope.core;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -893,7 +899,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks @loader_path/../Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.1.25;
+				MARKETING_VERSION = 1.1.26;
 				ONLY_ACTIVE_ARCH = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = com.tokenscope.tests;
 				SDKROOT = macosx;
@@ -977,7 +983,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = "Config/TokenScopeWidgets-Info.plist";
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.1.25;
+				MARKETING_VERSION = 1.1.26;
 				ONLY_ACTIVE_ARCH = YES;
 				OTHER_SWIFT_FLAGS = "$(inherited) -D WIDGET_EXTENSION_DIRECT_CORE";
 				PRODUCT_BUNDLE_IDENTIFIER = com.tokenscope.app.TokenScopeWidgetsExtension;
@@ -1009,7 +1015,7 @@
 				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright © 2026 TokenScope.";
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.1.25;
+				MARKETING_VERSION = 1.1.26;
 				ONLY_ACTIVE_ARCH = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = com.tokenscope.app;
 				PRODUCT_NAME = TokenScope;

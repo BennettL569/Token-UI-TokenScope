@@ -140,6 +140,7 @@ public struct PlaceholderUsageAdapter: UsageAdapter {
         case .antigravity: return ["gemini-4-carbon", "gemini-3.8-flash"]
         case .miniMaxCode: return ["MiniMax-M4", "MiniMax-M3.1-Flash"]
         case .kimiCode: return ["k3", "kimi-for-coding"]
+        case .pi: return ["claude-opus-5-5", "gpt-6.2-sol"]
         }
     }
 }
@@ -211,6 +212,14 @@ public struct AdapterRegistry: Sendable {
                 displayName: "Kimi Code Sessions",
                 defaultGlobPatterns: KimiCodeUsage.defaultGlobPatterns(),
                 parser: KimiCodeUsage.parseWireLine
+            ),
+            // Every Pi session directory (`PiUsage`). Stateful: summaries take the session's model.
+            .pi: LocalJSONLUsageAdapter(
+                tool: .pi,
+                displayName: "Pi Sessions",
+                defaultGlobPatterns: PiUsage.defaultGlobPatterns(),
+                rereadsRewrittenFiles: true,
+                statefulParser: PiUsage.parseLine
             )
         ]
     }

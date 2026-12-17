@@ -45,7 +45,7 @@ func TestWindowsDiscoversAndCombinesCodeClients(t *testing.T) {
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("APPDATA", roaming)
 	t.Setenv("LOCALAPPDATA", t.TempDir())
-	for _, k := range []string{"CODEX_HOME", "CLAUDE_CONFIG_DIR", "XDG_DATA_HOME"} {
+	for _, k := range []string{"CODEX_HOME", "CLAUDE_CONFIG_DIR", "XDG_DATA_HOME", "PI_CODING_AGENT_DIR", "PI_CODING_AGENT_SESSION_DIR"} {
 		t.Setenv(k, "")
 	}
 	cli, legacyCLI, gui := t.TempDir(), t.TempDir(), filepath.Join(home, "kimi-gui")
@@ -128,6 +128,59 @@ func TestWindowsDiscoversAndCombinesCodeClients(t *testing.T) {
 	}
 }
 
+// Pi keeps one log per session under %USERPROFILE%\.pi\agent\sessions, or wherever settings.json
+// moves them. A fork's copy of its parent's entries counts once, and a summary takes the session's
+// model. The fixtures are TokenScopeCore's (`piAdapterCountsForksOnceAndResumesWithTheModel`).
+func TestWindowsDiscoversPiSessions(t *testing.T) {
+	home, moved := t.TempDir(), t.TempDir()
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("APPDATA", t.TempDir())
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	for _, k := range []string{"CODEX_HOME", "CLAUDE_CONFIG_DIR", "XDG_DATA_HOME", "KIMI_CODE_HOME", "KIMI_SHARE_DIR", "MINIMAX_DATA_DIR", "MAVIS_DATA_DIR", "PI_CODING_AGENT_DIR", "PI_CODING_AGENT_SESSION_DIR"} {
+		t.Setenv(k, "")
+	}
+	agent := filepath.Join(home, ".pi", "agent")
+	settings, err := json.Marshal(map[string]string{"sessionDir": moved})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeLines(t, filepath.Join(agent, "settings.json"), string(settings))
+	first, second := piReply(900, 1_797_069_602_000), piAssistantLine("claude-sonnet-5-5", "anthropic", 400, 120, 3_000, 0, "0", 1_797_069_610_000)
+	compaction := `{"type":"compaction","id":"c0c0c0c0","parentId":"b2b2b2b2","timestamp":"2026-12-12T10:30:00.000Z","summary":"s","firstKeptEntryId":"b0b0b0b0","tokensBefore":90000,"usage":{"input":30000,"output":700,"cacheRead":0,"cacheWrite":0,"totalTokens":30700,"cost":{"total":0.08}}}`
+	writeLines(t, filepath.Join(agent, "sessions", "--C--work-app--", "2026-12-12T10-00-00-000Z_parent-0001.jsonl"), first, second, compaction)
+	writeLines(t, filepath.Join(moved, "2026-12-12T11-00-00-000Z_fork-0002.jsonl"), first, second, piReply(77, 1_797_073_200_000))
+	d := &Desktop{db: testDB(t)}
+	for i, full := range []bool{false, false, true} {
+		report, err := d.Refresh(full)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := 0
+		for _, source := range report.Sources {
+			if source.Error != "" {
+				t.Fatal(source)
+			}
+			if source.Name == "Pi" && source.Found {
+				found++
+			}
+		}
+		if found != 2 || (i == 1) != (report.Skipped == 2) {
+			t.Fatalf("pass %d: both Pi folders are read, and unchanged logs skipped: %+v", i, report)
+		}
+		o, err := d.Overview(Filter{Range: "all", Source: toolPi})
+		// 4,020 + 3,520 + 30,700 + 3,197 tokens: Pi's own cost for the summary, claude-opus-5-5 and
+		// claude-sonnet-5-5 list prices for the replies.
+		cost := 0.08 + (900*4+120*20+3_000*0.2)/1e6 + (400*2+120*10+3_000*0.1)/1e6 + (77*4+120*20+3_000*0.2)/1e6
+		if err != nil || o.Totals.Requests != 4 || o.Totals.Total != 41_437 || math.Abs(o.Totals.Cost-cost) > 1e-9 {
+			t.Fatalf("pass %d: Pi totals: %+v, %v", i, o.Totals, err)
+		}
+	}
+	var model string
+	if err := d.db.QueryRow("SELECT model FROM usage WHERE dedupe=?", "Pi::request::compaction|1797071400000|30000|700|0|0").Scan(&model); err != nil || model != "claude-sonnet-5-5" {
+		t.Fatalf("the summary takes the session's model: %q, %v", model, err)
+	}
+}
+
 func TestDesktopToolFiltersBeforeFirstUsage(t *testing.T) {
 	d := &Desktop{db: testDB(t)}
 	state, err := d.State()
@@ -135,7 +188,7 @@ func TestDesktopToolFiltersBeforeFirstUsage(t *testing.T) {
 		t.Fatal(err)
 	}
 	for kind, want := range map[locationKind]SourceType{
-		8: {"Kimi Code", toolKimiCode}, 9: {"MiniMax Code", toolMiniMaxCode}, // persisted source IDs
+		8: {"Kimi Code", toolKimiCode}, 9: {"MiniMax Code", toolMiniMaxCode}, 10: {"Pi", toolPi}, // persisted source IDs
 	} {
 		if got := state.SourceTypes[kind]; got != want {
 			t.Fatalf("data source choice %d: got %+v, want %+v", kind, got, want)

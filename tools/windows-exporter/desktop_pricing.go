@@ -115,10 +115,25 @@ func modelsAtDefaultPrices(prices []Price) map[string]bool {
 	return models
 }
 
+// pricingCatalogs are the rows each catalog version added (4: Pi). A saved table records the
+// newest version it has merged under "pricing-catalog-version".
+var pricingCatalogs = map[int][]Price{3: catalogV3, 4: catalogV4}
+
+const pricingCatalogVersion = 4
+
+// catalogAdditions are the rows of the catalog versions newer than `version`, oldest first.
+func catalogAdditions(version int) []Price {
+	var rows []Price
+	for v := version + 1; v <= pricingCatalogVersion; v++ {
+		rows = append(rows, pricingCatalogs[v]...)
+	}
+	return rows
+}
+
 func repairFallbackCosts(db *sql.DB, backupDir string) error {
 	const migration = "fallback-costs-repaired"
 	const catalogKey = "pricing-catalog-version"
-	const catalogVersion = 3
+	const catalogVersion = pricingCatalogVersion
 	tx, err := db.Begin()
 	if err != nil {
 		return err
@@ -136,7 +151,7 @@ func repairFallbackCosts(db *sql.DB, backupDir string) error {
 	if err = readMeta(tx, "pricing", &saved); err != nil {
 		return err
 	}
-	additions := withMiniMaxAliases(catalogV3)
+	additions := withMiniMaxAliases(catalogAdditions(version))
 	prices := desktopDefaultPrices
 	if saved != nil {
 		prices = upgradeDesktopPrices(saved, additions)

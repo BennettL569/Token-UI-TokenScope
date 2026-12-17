@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"slices"
 )
 
 // Price is one row of TokenScope's pricing table (`UsageBackup.Pricing`): USD per million tokens.
@@ -18,7 +19,7 @@ type Price struct {
 // defaultPrices is `UsageStore.defaultPricing()`, the table a fresh TokenScope install starts
 // with. The Mac app prices records with its own (often edited) table, so a `pricing.json` exported
 // from it should be used whenever possible; these are only the fallback.
-var defaultPrices = append([]Price{
+var defaultPrices = slices.Concat([]Price{
 	{"ClaudeCode", "claude-sonnet-4.5", 3, 15, 0.3},
 	{"ClaudeCode", "claude-opus-4.1", 15, 75, 1.5},
 	{"CodeX", "gpt-5.5", 5, 30, 0.5},
@@ -106,9 +107,10 @@ var defaultPrices = append([]Price{
 	{"Qoder", "DeepSeek-V4-Pro", 1.32, 3.96, 0.044},
 	{"Hermes", "mimo-v2.5-pro", 0.435, 0.87, 0.0036},
 	{"Hermes", "moonshotai/kimi-k2.6", 0.95, 4, 0.16},
-}, catalogV3...)
+}, catalogV3, catalogV4)
 
-// Keep new rows separate so desktop upgrades can merge just this release's additions.
+// Keep each release's new rows separate so desktop upgrades can merge just the additions a saved
+// table hasn't seen (`catalogAdditions`).
 var catalogV3 = []Price{
 	{"CodeX", "gpt-6.3-astra", 8, 40, 0.4},
 	{"CodeX", "gpt-6.1-terra", 1, 5, 0.05},
@@ -141,6 +143,25 @@ var catalogV3 = []Price{
 	{"Hermes", "mimo-v2.6-pro-ultraspeed", 4.35, 8.7, 0.036},
 	{"Antigravity", "gemini-3.6-flash", 1.5, 7.5, 0.15},
 	{"Antigravity", "gemini-3.7-flash", 1.5, 7.5, 0.15},
+}
+
+// catalogV4 is Pi's rows (the `.pi` rows of `UsageStore.basePricing`). Pi records carry Pi's own
+// cost, so these only price a request Pi reports at 0, and only for the models no other tool's row
+// prices: GitHub Copilot's dotted Claude ids at Anthropic's prices for the same models, GLM-5.2
+// under Pi's lower-case id, xAI's and OpenAI's.
+var catalogV4 = []Price{
+	{"Pi", "claude-opus-5.5", 4, 20, 0.2},
+	{"Pi", "claude-sonnet-5.5", 2, 10, 0.1},
+	{"Pi", "claude-haiku-5.5", 0.1, 0.5, 0.01},
+	{"Pi", "claude-fable-5.2", 8, 40, 0.2},
+	{"Pi", "claude-fable-5.1", 10, 50, 0.25},
+	{"Pi", "claude-opus-4.8", 5, 25, 0.5},
+	{"Pi", "claude-sonnet-4.6", 3, 15, 0.3},
+	{"Pi", "claude-haiku-4.5", 1, 5, 0.1},
+	{"Pi", "glm-5.2", 1.4, 4.4, 0.26},
+	{"Pi", "grok-4.7", 2, 6, 0.5},
+	{"Pi", "grok-4.6", 2, 6, 0.5},
+	{"Pi", "gpt-5.6-luna", 0.2, 1.2, 0.02},
 }
 
 // estimateCost ports `PricingEngine.estimate`: the row for this tool and model, else the first row

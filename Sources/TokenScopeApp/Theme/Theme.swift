@@ -177,8 +177,9 @@ enum ScopePalette {
 // MARK: - Per-Tool Palette (Data Encoding Only)
 
 extension ToolKind {
-    /// Twelve distinct Apple system colors, adapting automatically to Light Mode, Dark Mode,
-    /// and Increase Contrast, with natural brand affinity where helpful.
+    /// Thirteen distinct Apple system colors, adapting automatically to Light Mode, Dark Mode,
+    /// and Increase Contrast, with natural brand affinity where helpful. Strix has the last one,
+    /// gray: the system has no other hue left.
     var displayColor: Color {
         switch self {
         case .claudeCode:
@@ -205,6 +206,8 @@ extension ToolKind {
             return Color(nsColor: .systemIndigo)
         case .pi:
             return Color(nsColor: .systemTeal)
+        case .strix:
+            return Color(nsColor: .systemGray)
         }
     }
 }

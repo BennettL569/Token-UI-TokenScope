@@ -14,6 +14,8 @@
 - MiniMax Code：桌面端和 mcode 命令行（两者共用 %USERPROFILE%\.minimax）
 - Kimi Code：kimi 命令行（%USERPROFILE%\.kimi-code）和 Kimi 桌面端（%APPDATA%\kimi-desktop）
 - Pi：pi 编程助手（%USERPROFILE%\.pi\agent\sessions，也会读取 settings.json 里的 sessionDir）
+- Strix：AI 渗透测试工具。运行记录在启动扫描时所在文件夹的 strix_runs 里，工具会查找
+  %USERPROFILE%\strix_runs 和用户文件夹下两层以内各文件夹里的 strix_runs；其他位置用 -strix 指定
 
 Claude 桌面端的普通聊天不会在电脑上记录 token 用量，所以导不出来。
 
@@ -46,6 +48,7 @@ Claude 桌面端的普通聊天不会在电脑上记录 token 用量，所以导
   TokenScopeExport.exe -minimax D:\other\.minimax         额外读取一个 MiniMax Code 数据目录（可重复）
   TokenScopeExport.exe -kimi D:\other\.kimi-code          额外读取一个 Kimi Code 目录（可重复）
   TokenScopeExport.exe -pi D:\other\pi-sessions           额外读取一个 Pi 会话目录（可重复）
+  TokenScopeExport.exe -strix D:\work\strix_runs          额外读取一个 Strix 运行目录（可重复）
   TokenScopeExport.exe -label "公司电脑"                  自定义记录标签
   TokenScopeExport.exe -no-pause                          结束后不等待回车
 

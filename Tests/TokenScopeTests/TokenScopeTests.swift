@@ -285,6 +285,7 @@ struct TokenScopeTests {
         #expect(ToolKind.miniMaxCode.reportsCacheCreation == false)
         #expect(ToolKind.kimiCode.reportsCacheCreation == false)
         #expect(ToolKind.pi.reportsCacheCreation == false)
+        #expect(ToolKind.strix.reportsCacheCreation == false)
     }
 
     @Test func recordShowsCacheCreationOnlyForClaudeOrPositive() {
@@ -296,7 +297,7 @@ struct TokenScopeTests {
         }
         #expect(record(.claudeCode, cacheCreation: 0).showsCacheCreation)
         #expect(record(.claudeCode, cacheCreation: 5).showsCacheCreation)
-        for tool in [ToolKind.codeX, .hermes, .openClaw, .openCode, .qoder, .zCode, .deepSeekHarness, .antigravity, .miniMaxCode, .kimiCode, .pi] {
+        for tool in [ToolKind.codeX, .hermes, .openClaw, .openCode, .qoder, .zCode, .deepSeekHarness, .antigravity, .miniMaxCode, .kimiCode, .pi, .strix] {
             #expect(record(tool, cacheCreation: 0).showsCacheCreation == false)
             #expect(record(tool, cacheCreation: 7).showsCacheCreation)
         }
@@ -2434,6 +2435,130 @@ struct TokenScopeTests {
         }
         let record = UsageRecord(source: .pi, accountId: "a", apiKeyHash: "openai", model: "gpt-6.2-sol", timestamp: Date(), inputTokens: 1_000_000, outputTokens: 1_000_000, cacheTokens: 0, rawSource: "r")
         #expect(PricingEngine.estimate(record: record, pricing: defaults) == 12)
+    }
+
+    // MARK: - Strix
+
+    /// One `llm_request` line as Strix's request log writes it (`%(levelname)-7s`, then a space).
+    private func strixLine(time: String = "2026-12-18 09:15:42.250", level: String = "DEBUG", run: String = "example-com_1a2b", route: String = "openai", provider: String = "openai", upstream: String? = "-", model: String = "openai/gpt-6.1-sol", outcome: String = "success", requestId: String = "req_0001", input: String = "60000", output: String = "250", cached: String = "4000", cost: String = "-", agent: String = "a1b2c3d4", attempt: String = "0", tail: String = "") -> String {
+        let paddedLevel = level.padding(toLength: max(7, level.count), withPad: " ", startingAt: 0)
+        let upstreamFields = upstream.map { "upstream=\($0) upstream_error=- " } ?? ""
+        return "\(time) \(paddedLevel) \(run) - strix.llm.request_log: llm_request route=\(route) provider=\(provider) \(upstreamFields)model=\(model) host=api.example.com outcome=\(outcome) status=200 request_id=\(requestId) response_id=- stream=1 duration_ms=5000 ttft_ms=4000 req_bytes=240000 res_bytes=2000 finish=- in=\(input) out=\(output) cached=\(cached) cost=\(cost) agent=\(agent) attempt=\(attempt)\(tail)"
+    }
+
+    @Test func strixParserReadsRequestLines() throws {
+        let path = "/Users/x/work/strix_runs/example-com_1a2b/strix.log"
+        let pricing = UsageStore.defaultPricing()
+        func parse(_ line: String, zone: TimeZone = TimeZone(identifier: "Asia/Shanghai")!) -> UsageRecord? {
+            StrixUsage.parseLogLine(line, filePath: path, pricing: pricing, timeZone: zone)
+        }
+        let record = try #require(parse(strixLine()))
+        #expect(record.source == .strix)
+        #expect(record.model == "gpt-6.1-sol")
+        #expect(record.apiKeyHash == "openai")
+        #expect(record.accountId == "example-com_1a2b")
+        // The cached part of the prompt is cache.
+        #expect(record.inputTokens == 56_000)
+        #expect(record.cacheTokens == 4_000)
+        #expect(record.cacheCreationTokens == 0)
+        #expect(record.outputTokens == 250)
+        #expect(record.totalTokens == 60_250)
+        #expect(record.timestamp.timeIntervalSince1970 == 1_797_556_542.25)
+        // Keyed by the line's content, not the path or the time zone; a Windows line is the same.
+        #expect(record.dedupeKey == "Strix::request::example-com_1a2b|a1b2c3d4|2026-12-18 09:15:42.250|openai/gpt-6.1-sol|60000|250|4000|0|req_0001")
+        #expect(parse(strixLine(), zone: TimeZone(identifier: "UTC")!)?.dedupeKey == record.dedupeKey)
+        #expect(parse(strixLine() + "\r")?.dedupeKey == record.dedupeKey)
+        // gpt-6.1-sol: 2 / 10 / 0.1 per million; the native OpenAI route reports no cost.
+        #expect(abs(NSDecimalNumber(decimal: record.estimatedCost).doubleValue - (56_000 * 2 + 250 * 10 + 4_000 * 0.1) / 1_000_000) < 1e-12)
+
+        // LiteLLM's route: its cost is kept; an upstream name may hold spaces.
+        let routed = try #require(parse(strixLine(route: "litellm", provider: "openrouter", upstream: "Google AI Studio", model: "openrouter/z-ai/glm-5.3", cost: "0.012345")))
+        #expect(routed.model == "glm-5.3")
+        #expect(routed.apiKeyHash == "openrouter")
+        #expect(routed.estimatedCost == Decimal(string: "0.012345"))
+        #expect(routed.inputTokens == 56_000)
+        #expect(parse(strixLine(upstream: nil))?.dedupeKey == record.dedupeKey, "Strix 1.7.0's lines have no upstream")
+        #expect(parse(strixLine(cached: "4000 cache_write=50"))?.cacheTokens == 4_000, "a key a later version adds")
+        #expect(parse(strixLine(provider: "ollama", model: "ollama/llama4", cost: "0.000000"))?.estimatedCost == 0)
+        #expect(parse(strixLine(provider: "ollama", model: "ollama/llama4"))?.estimatedCost == 0)
+        // A zero cost from elsewhere is estimated, here at the fallback's 3 / 15 / 0.3.
+        #expect(parse(strixLine(model: "openai/unknown-model-x", cost: "0.000000"))?.estimatedCost == Decimal(string: "0.17295"))
+        #expect(parse(strixLine(input: "100", cached: "150"))?.cacheTokens == 100)
+        #expect(parse(strixLine(input: "100", cached: "150"))?.inputTokens == 0)
+        #expect(parse(strixLine(cached: "-"))?.cacheTokens == 0)
+        #expect(parse(strixLine(run: "-"))?.accountId == "example-com_1a2b")
+
+        // Lines that aren't a request's usage.
+        #expect(parse(strixLine(level: "WARNING", outcome: "error", input: "-", output: "-", cached: "-", tail: " error=RateLimitError: limit reached in=5 out=6")) == nil)
+        #expect(parse(String(strixLine().dropLast(" attempt=0".count))) == nil)
+        #expect(parse(strixLine(input: "0", output: "0", cached: "0")) == nil)
+        #expect(parse("2026-12-18 09:20:00.000 DEBUG   example-com_1a2b - strix.tools.terminal: output: " + strixLine()) == nil)
+        #expect(parse("2026-12-18 09:15:40.000 INFO    example-com_1a2b - strix.core.runner: LLM model resolved: openai/gpt-6.1-sol") == nil)
+        #expect(StrixUsage.modelName("openai/zai-org/glm-5.3") == "glm-5.3")
+        #expect(StrixUsage.modelName("deepseek-flash") == "deepseek-flash")
+        #expect(StrixUsage.modelName("") == "strix")
+        #expect(StrixUsage.runsFolders(fromSpotlightPaths: ["/b/strix_runs/r_1/strix.log", "/a/strix_runs", "/c/other/r_2/strix.log", "/b/strix_runs"]) == ["/a/strix_runs", "/b/strix_runs"])
+    }
+
+    @Test func strixAdapterFindsRunsAndReadsOnlyFinishedLines() async throws {
+        let dir = try makeTempDirectory("strix")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        func write(_ relative: String, _ lines: [String]) throws {
+            let url = dir.appendingPathComponent(relative)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try lines.map { $0 + "\n" }.joined().write(to: url, atomically: true, encoding: .utf8)
+        }
+        let start = "2026-12-18 09:15:00.000 INFO    example-com_1a2b - strix.core.runner: Starting Strix scan example-com_1a2b"
+        let first = strixLine(time: "2026-12-18 09:15:42.250")
+        let second = strixLine(time: "2026-12-18 09:15:50.500", requestId: "req_0002", input: "61000", cached: "60000")
+        try write("app/strix_runs/example-com_1a2b/strix.log", [start, first, strixLine(level: "WARNING", outcome: "error", input: "-", output: "-", cached: "-", attempt: "1", tail: " error=Timeout: stream idle"), second])
+        try write("app/strix_runs/example-com_1a2b/run.json", [#"{"run_name":"example-com_1a2b"}"#])
+        try write("api/strix_runs/api_3c4d/strix.log", [strixLine(time: "2026-12-18 10:00:00.000", run: "api_3c4d", requestId: "req_0003", agent: "e5f6a7b8")])
+        // A run folder copied somewhere else holds the same requests.
+        try write("backup/strix_runs/example-com_1a2b/strix.log", [start, first, second])
+        try FileManager.default.createSymbolicLink(atPath: dir.appendingPathComponent("link").path, withDestinationPath: dir.appendingPathComponent("app/strix_runs").path)
+
+        let folders = ["app/strix_runs", "link", "api/strix_runs", "backup/strix_runs", "missing/strix_runs"].map { dir.appendingPathComponent($0).path }
+        let logs = StrixUsage.logs(inRunsFolders: folders)
+        // Each run's log, a linked folder once.
+        #expect(logs == ["app/strix_runs/example-com_1a2b", "api/strix_runs/api_3c4d", "backup/strix_runs/example-com_1a2b"].map { dir.appendingPathComponent($0).appendingPathComponent("strix.log").path })
+        let adapter = StrixUsageAdapter(discoverLogs: { logs })
+        let source = UsageSource(tool: .strix, name: "Strix", accountId: "a", apiKeyIdentity: "k")
+        let all = try await adapter.refresh(source: source, pricing: [], cursorStore: nil, fullScan: true)
+        // Three requests: the copy's are the same records.
+        #expect(all.count == 5)
+        #expect(Set(all.map(\.dedupeKey)).count == 3)
+        #expect(Set(all.map(\.accountId)) == ["example-com_1a2b", "api_3c4d"])
+
+        // A log path set by hand: the logs below that folder.
+        var byHand = source
+        byHand.localLogPath = dir.appendingPathComponent("api").path
+        let named = try await adapter.refresh(source: byHand, pricing: [], cursorStore: nil, fullScan: true)
+        #expect(named.map(\.accountId) == ["api_3c4d"])
+
+        // Incremental: a line is read once its newline is written, even if it would parse before.
+        let repo = PersistentUsageRepository(dbURL: dir.appendingPathComponent("usage.sqlite"))
+        let log = dir.appendingPathComponent("api/strix_runs/api_3c4d/strix.log")
+        let one = StrixUsageAdapter(discoverLogs: { [log.path] })
+        let initial = try await one.refresh(source: source, pricing: [], cursorStore: repo, fullScan: false)
+        #expect(initial.count == 1)
+        func append(_ text: String) throws {
+            let handle = try FileHandle(forWritingTo: log)
+            try handle.seekToEnd()
+            try handle.write(contentsOf: Data(text.utf8))
+            try handle.close()
+        }
+        let next = strixLine(time: "2026-12-18 10:00:30.000", run: "api_3c4d", requestId: "req_0004", attempt: "12")
+        try append(String(next.dropLast(1)))
+        let cut = try await one.refresh(source: source, pricing: [], cursorStore: repo, fullScan: false)
+        #expect(cut.isEmpty, "a line without its newline waits, though `attempt=1` would parse")
+        try append("2\n")
+        let finished = try await one.refresh(source: source, pricing: [], cursorStore: repo, fullScan: false)
+        #expect(finished.count == 1)
+        #expect(finished.first?.dedupeKey.contains("|12|req_0004") == true)
+        let again = try await one.refresh(source: source, pricing: [], cursorStore: repo, fullScan: false)
+        #expect(again.isEmpty)
+        #expect(AdapterRegistry().adapter(for: .strix) is StrixUsageAdapter)
     }
 
     // MARK: - Model names

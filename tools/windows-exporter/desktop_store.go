@@ -168,6 +168,7 @@ var desktopSourceTypes = []SourceType{
 	kindKimi:        {"Kimi Code", toolKimiCode},
 	kindMiniMax:     {"MiniMax Code", toolMiniMaxCode},
 	kindPi:          {"Pi", toolPi},
+	kindStrix:       {"Strix", toolStrix},
 }
 
 type SourceStatus struct {

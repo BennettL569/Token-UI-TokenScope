@@ -141,6 +141,7 @@ public struct PlaceholderUsageAdapter: UsageAdapter {
         case .miniMaxCode: return ["MiniMax-M4", "MiniMax-M3.1-Flash"]
         case .kimiCode: return ["k3", "kimi-for-coding"]
         case .pi: return ["claude-opus-5-5", "gpt-6.2-sol"]
+        case .strix: return ["claude-sonnet-5-5", "glm-5.3"]
         }
     }
 }
@@ -220,7 +221,9 @@ public struct AdapterRegistry: Sendable {
                 defaultGlobPatterns: PiUsage.defaultGlobPatterns(),
                 rereadsRewrittenFiles: true,
                 statefulParser: PiUsage.parseLine
-            )
+            ),
+            // Every Strix run found, again on each pass (`StrixUsage`).
+            .strix: StrixUsageAdapter()
         ]
     }
 

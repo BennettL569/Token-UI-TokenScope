@@ -1277,3 +1277,173 @@ func TestCollectPiCountsForksOnce(t *testing.T) {
 		t.Errorf("a later summary takes the provider and model its file's latest reply set: %+v", records)
 	}
 }
+
+// strixLine is one `llm_request` line as Strix's request log writes it (`%(levelname)-7s`, then a space).
+type strixLineSpec struct {
+	time, level, run, route, provider, model, outcome, requestID, input, output, cached, cost, agent, attempt, tail string
+	upstream                                                                                                        *string
+}
+
+func strixLine(change func(*strixLineSpec)) string {
+	dash := "-"
+	s := strixLineSpec{time: "2026-12-18 09:15:42.250", level: "DEBUG", run: "example-com_1a2b", route: "openai", provider: "openai", upstream: &dash, model: "openai/gpt-6.1-sol", outcome: "success", requestID: "req_0001", input: "60000", output: "250", cached: "4000", cost: "-", agent: "a1b2c3d4", attempt: "0"}
+	if change != nil {
+		change(&s)
+	}
+	upstream := ""
+	if s.upstream != nil {
+		upstream = "upstream=" + *s.upstream + " upstream_error=- "
+	}
+	return fmt.Sprintf("%s %-7s %s - strix.llm.request_log: llm_request route=%s provider=%s %smodel=%s host=api.example.com outcome=%s status=200 request_id=%s response_id=- stream=1 duration_ms=5000 ttft_ms=4000 req_bytes=240000 res_bytes=2000 finish=- in=%s out=%s cached=%s cost=%s agent=%s attempt=%s%s",
+		s.time, s.level, s.run, s.route, s.provider, upstream, s.model, s.outcome, s.requestID, s.input, s.output, s.cached, s.cost, s.agent, s.attempt, s.tail)
+}
+
+func TestStrixParserReadsRequestLines(t *testing.T) {
+	path := "/Users/x/work/strix_runs/example-com_1a2b/strix.log"
+	shanghai := time.FixedZone("CST", 8*3600)
+	parse := func(line string) (Record, bool) {
+		return parseStrixLineIn([]byte(line), path, "acct", defaultPrices, shanghai)
+	}
+	r, ok := parse(strixLine(nil))
+	if !ok || r.Source != "Strix" || r.Model != "gpt-6.1-sol" || r.APIKeyHash != "openai" || r.AccountID != "acct" {
+		t.Fatalf("request line: %+v", r)
+	}
+	if r.InputTokens != 56_000 || r.CacheTokens != 4_000 || r.CacheCreationTokens != 0 || r.OutputTokens != 250 || r.Timestamp != 1_797_556_542.25 {
+		t.Errorf("the cached part of the prompt is cache; local time to the millisecond: %+v", r)
+	}
+	const key = "Strix::request::example-com_1a2b|a1b2c3d4|2026-12-18 09:15:42.250|openai/gpt-6.1-sol|60000|250|4000|0|req_0001"
+	if r.DedupeKey != key {
+		t.Errorf("key = %s", r.DedupeKey)
+	}
+	// gpt-6.1-sol: 2 / 10 / 0.1 per million; the native OpenAI route reports no cost.
+	if want := (56_000*2 + 250*10 + 4_000*0.1) / 1e6; math.Abs(r.EstimatedCost-want) > 1e-12 {
+		t.Errorf("cost = %v, want %v", r.EstimatedCost, want)
+	}
+	if utc, _ := parseStrixLineIn([]byte(strixLine(nil)), path, "acct", nil, time.UTC); utc.DedupeKey != key || utc.Timestamp != 1_797_585_342.25 {
+		t.Errorf("the key doesn't depend on the time zone: %+v", utc)
+	}
+	if crlf, _ := parse(strixLine(nil) + "\r"); crlf.DedupeKey != key {
+		t.Errorf("a line written on Windows: %+v", crlf)
+	}
+
+	// LiteLLM's route: its cost is kept; an upstream name may hold spaces.
+	routed, _ := parse(strixLine(func(s *strixLineSpec) {
+		studio := "Google AI Studio"
+		s.route, s.provider, s.upstream, s.model, s.cost = "litellm", "openrouter", &studio, "openrouter/z-ai/glm-5.3", "0.012345"
+	}))
+	if routed.Model != "glm-5.3" || routed.APIKeyHash != "openrouter" || routed.EstimatedCost != 0.012345 || routed.InputTokens != 56_000 {
+		t.Errorf("a routed request keeps LiteLLM's cost: %+v", routed)
+	}
+	if old, _ := parse(strixLine(func(s *strixLineSpec) { s.upstream = nil })); old.DedupeKey != key {
+		t.Errorf("Strix 1.7.0's lines have no upstream: %+v", old)
+	}
+	if later, _ := parse(strixLine(func(s *strixLineSpec) { s.cached = "4000 cache_write=50" })); later.CacheTokens != 4_000 {
+		t.Errorf("a key a later version adds doesn't break the line: %+v", later)
+	}
+	for _, cost := range []string{"0.000000", "-"} {
+		local, _ := parse(strixLine(func(s *strixLineSpec) { s.provider, s.model, s.cost = "ollama", "ollama/llama4", cost }))
+		if local.EstimatedCost != 0 || local.Model != "llama4" {
+			t.Errorf("a local runtime costs nothing: %+v", local)
+		}
+	}
+	// A zero cost from elsewhere is estimated, here at the fallback's 3 / 15 / 0.3.
+	if fallback, _ := parse(strixLine(func(s *strixLineSpec) { s.model, s.cost = "openai/unknown-model-x", "0.000000" })); math.Abs(fallback.EstimatedCost-0.17295) > 1e-12 {
+		t.Errorf("fallback cost = %v", fallback.EstimatedCost)
+	}
+	if over, _ := parse(strixLine(func(s *strixLineSpec) { s.input, s.cached = "100", "150" })); over.CacheTokens != 100 || over.InputTokens != 0 {
+		t.Errorf("no more cache than prompt: %+v", over)
+	}
+	if none, _ := parse(strixLine(func(s *strixLineSpec) { s.cached = "-" })); none.CacheTokens != 0 || none.InputTokens != 60_000 {
+		t.Errorf("a provider that reports no cache: %+v", none)
+	}
+
+	// Lines that aren't a request's usage.
+	for name, line := range map[string]string{
+		"a failed attempt has no tokens": strixLine(func(s *strixLineSpec) {
+			s.level, s.outcome, s.input, s.output, s.cached, s.tail = "WARNING", "error", "-", "-", "-", " error=RateLimitError: limit reached in=5 out=6"
+		}),
+		"a line cut short":       strings.TrimSuffix(strixLine(nil), " attempt=0"),
+		"an empty request":       strixLine(func(s *strixLineSpec) { s.input, s.output, s.cached = "0", "0", "0" }),
+		"a quoted request line":  "2026-12-18 09:20:00.000 DEBUG   example-com_1a2b - strix.tools.terminal: output: " + strixLine(nil),
+		"another log line":       "2026-12-18 09:15:40.000 INFO    example-com_1a2b - strix.core.runner: LLM model resolved: openai/gpt-6.1-sol",
+		"a time without seconds": strings.Replace(strixLine(nil), "09:15:42.250", "9:15:42.250 ", 1),
+	} {
+		if r, ok := parse(line); ok {
+			t.Errorf("%s: %+v", name, r)
+		}
+	}
+	if lastPathComponent("openai/zai-org/glm-5.3", strixUnknownModel) != "glm-5.3" || lastPathComponent("", strixUnknownModel) != "strix" {
+		t.Error("LiteLLM's provider path is dropped")
+	}
+}
+
+func TestCollectStrixFindsRunsAndReadsOnlyFinishedLines(t *testing.T) {
+	root := t.TempDir()
+	start := "2026-12-18 09:15:00.000 INFO    example-com_1a2b - strix.core.runner: Starting Strix scan example-com_1a2b"
+	first := strixLine(nil)
+	second := strixLine(func(s *strixLineSpec) {
+		s.time, s.requestID, s.input, s.cached = "2026-12-18 09:15:50.500", "req_0002", "61000", "60000"
+	})
+	failed := strixLine(func(s *strixLineSpec) {
+		s.level, s.outcome, s.input, s.output, s.cached, s.attempt, s.tail = "WARNING", "error", "-", "-", "-", "1", " error=Timeout: stream idle"
+	})
+	writeLines(t, filepath.Join(root, "app", "strix_runs", "example-com_1a2b", "strix.log"), start, first, failed, second)
+	writeLines(t, filepath.Join(root, "app", "strix_runs", "example-com_1a2b", "run.json"), `{"run_name":"example-com_1a2b"}`)
+	api := filepath.Join(root, "work", "api", "strix_runs", "api_3c4d", "strix.log")
+	writeLines(t, api, strixLine(func(s *strixLineSpec) {
+		s.time, s.run, s.requestID, s.agent = "2026-12-18 10:00:00.000", "api_3c4d", "req_0003", "e5f6a7b8"
+	}))
+	// A run folder copied somewhere else holds the same requests; too deep to be found by itself.
+	writeLines(t, filepath.Join(root, "backup", "a", "b", "strix_runs", "example-com_1a2b", "strix.log"), start, first, second)
+	writeLines(t, filepath.Join(root, ".hidden", "strix_runs", "x_0000", "strix.log"), first)
+	writeLines(t, filepath.Join(root, "node_modules", "strix_runs", "x_0000", "strix.log"), first)
+
+	folders := strixRunsFolders(root)
+	want := []string{filepath.Join(root, "app", "strix_runs"), filepath.Join(root, "work", "api", "strix_runs")}
+	if !slices.Equal(folders, want) {
+		t.Fatalf("runs folders: %v, want %v", folders, want)
+	}
+	locations := []Location{
+		{"Strix", kindStrix, folders[0]},
+		{"Strix", kindStrix, folders[1]},
+		{"Strix", kindStrix, filepath.Join(root, "backup")},
+		{"Strix", kindStrix, api}, // already read
+		{"Strix", kindStrix, filepath.Join(root, "missing")},
+	}
+	records, results := collect(locations, options{account: "Windows · TEST", prices: defaultPrices})
+	if len(records) != 3 {
+		t.Fatalf("three requests: the copy's are the same records; got %d: %+v", len(records), records)
+	}
+	// A record read twice counts for the location that read it last (the copy).
+	if results[0].Files != 1 || results[1].Files != 1 || results[2].Files != 1 || results[2].Records != 2 || results[3].Files != 0 || !results[3].Found || results[4].Found {
+		t.Errorf("results: %+v", results)
+	}
+	if !slices.Contains(commonLocations(root), Location{"Strix", kindStrix, filepath.Join(root, "strix_runs")}) ||
+		!slices.Contains(commonLocations(root), Location{"Strix", kindStrix, folders[1]}) {
+		t.Errorf("default locations: %+v", commonLocations(root))
+	}
+
+	// A line is read once its newline is written, even if it would parse before.
+	next := strixLine(func(s *strixLineSpec) {
+		s.time, s.run, s.requestID, s.attempt = "2026-12-18 10:00:30.000", "api_3c4d", "req_0004", "12"
+	})
+	file, err := os.OpenFile(api, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	if _, err = file.WriteString(strings.TrimSuffix(next, "2")); err != nil {
+		t.Fatal(err)
+	}
+	apiOnly := []Location{{"Strix", kindStrix, api}}
+	if records, _ = collect(apiOnly, options{account: "Windows · TEST"}); len(records) != 1 {
+		t.Errorf("a line without its newline waits, though `attempt=1` would parse: %+v", records)
+	}
+	if _, err = file.WriteString("2\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	records, _ = collect(apiOnly, options{account: "Windows · TEST"})
+	if len(records) != 2 || !strings.HasSuffix(records[1].DedupeKey, "|12|req_0004") {
+		t.Errorf("the finished line is read whole: %+v", records)
+	}
+}

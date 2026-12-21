@@ -94,6 +94,8 @@
 		D0DE0000000000000000003B /* MiniMaxCodeUsageAdapter.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0DE0000000000000000001B /* MiniMaxCodeUsageAdapter.swift */; };
 		D0DE0000000000000000003C /* KimiCodeUsage.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0DE0000000000000000001C /* KimiCodeUsage.swift */; };
 		D0DE0000000000000000003D /* PiUsage.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0DE0000000000000000001D /* PiUsage.swift */; };
+		D0DE0000000000000000002E /* StrixUsage.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0DE0000000000000000001E /* StrixUsage.swift */; };
+		D0DE0000000000000000003E /* StrixUsage.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0DE0000000000000000001E /* StrixUsage.swift */; };
 		D0DE00000000000000000028 /* UsageSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0DE00000000000000000018 /* UsageSync.swift */; };
 		D0DE00000000000000000038 /* UsageSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0DE00000000000000000018 /* UsageSync.swift */; };
 		D0DE00000000000000000027 /* WebDAVClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0DE00000000000000000017 /* WebDAVClient.swift */; };
@@ -209,6 +211,7 @@
 		D0DE0000000000000000001B /* MiniMaxCodeUsageAdapter.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MiniMaxCodeUsageAdapter.swift; path = Sources/TokenScopeCore/Adapters/MiniMaxCodeUsageAdapter.swift; sourceTree = SOURCE_ROOT; };
 		D0DE0000000000000000001C /* KimiCodeUsage.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = KimiCodeUsage.swift; path = Sources/TokenScopeCore/Adapters/KimiCodeUsage.swift; sourceTree = SOURCE_ROOT; };
 		D0DE0000000000000000001D /* PiUsage.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PiUsage.swift; path = Sources/TokenScopeCore/Adapters/PiUsage.swift; sourceTree = SOURCE_ROOT; };
+		D0DE0000000000000000001E /* StrixUsage.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = StrixUsage.swift; path = Sources/TokenScopeCore/Adapters/StrixUsage.swift; sourceTree = SOURCE_ROOT; };
 		D0DE00000000000000000018 /* UsageSync.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = UsageSync.swift; path = Sources/TokenScopeCore/Services/UsageSync.swift; sourceTree = SOURCE_ROOT; };
 		D0DE00000000000000000017 /* WebDAVClient.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = WebDAVClient.swift; path = Sources/TokenScopeCore/Services/WebDAVClient.swift; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
@@ -379,6 +382,7 @@
 				D0DE0000000000000000001B /* MiniMaxCodeUsageAdapter.swift */,
 				D0DE0000000000000000001C /* KimiCodeUsage.swift */,
 				D0DE0000000000000000001D /* PiUsage.swift */,
+				D0DE0000000000000000001E /* StrixUsage.swift */,
 				D0DE00000000000000000018 /* UsageSync.swift */,
 				D0DE00000000000000000017 /* WebDAVClient.swift */,
 			);
@@ -612,6 +616,7 @@
 				D0DE0000000000000000002B /* MiniMaxCodeUsageAdapter.swift in Sources */,
 				D0DE0000000000000000002C /* KimiCodeUsage.swift in Sources */,
 				D0DE0000000000000000002D /* PiUsage.swift in Sources */,
+				D0DE0000000000000000002E /* StrixUsage.swift in Sources */,
 				D0DE00000000000000000028 /* UsageSync.swift in Sources */,
 				D0DE00000000000000000027 /* WebDAVClient.swift in Sources */,
 			);
@@ -667,6 +672,7 @@
 				D0DE0000000000000000003B /* MiniMaxCodeUsageAdapter.swift in Sources */,
 				D0DE0000000000000000003C /* KimiCodeUsage.swift in Sources */,
 				D0DE0000000000000000003D /* PiUsage.swift in Sources */,
+				D0DE0000000000000000003E /* StrixUsage.swift in Sources */,
 				D0DE00000000000000000038 /* UsageSync.swift in Sources */,
 				D0DE00000000000000000037 /* WebDAVClient.swift in Sources */,
 			);

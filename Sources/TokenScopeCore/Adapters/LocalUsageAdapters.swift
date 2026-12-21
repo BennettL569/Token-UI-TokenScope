@@ -420,6 +420,10 @@ public struct LocalJSONLUsageAdapter: UsageAdapter {
     /// the start. Only for formats keyed by content, where a second read gives the same records
     /// (Pi, whose format migrations rewrite a session file and can shorten it).
     private let rereadsRewrittenFiles: Bool
+    /// A line is read only once its newline is written: a last line without one stays after the
+    /// cursor, to be read whole on the next pass. A cut-off JSON line doesn't parse, but a cut-off
+    /// `key=value` line can, into the wrong record (Strix).
+    private let readsOnlyEndedLines: Bool
 
     /// Stateless parser (one line → at most one record); for formats that name everything on each
     /// usage line, e.g. Claude and OpenClaw.
@@ -430,12 +434,13 @@ public struct LocalJSONLUsageAdapter: UsageAdapter {
     }
 
     /// Stateful parser that may read and update per-file `LineContext` (e.g. Codex model tracking).
-    public init(tool: ToolKind, displayName: String, defaultGlobPatterns: [String], rereadsRewrittenFiles: Bool = false, statefulParser: @escaping StatefulParser) {
+    public init(tool: ToolKind, displayName: String, defaultGlobPatterns: [String], rereadsRewrittenFiles: Bool = false, readsOnlyEndedLines: Bool = false, statefulParser: @escaping StatefulParser) {
         self.id = tool.rawValue.lowercased() + "-local-jsonl"
         self.tool = tool
         self.displayName = displayName
         self.defaultGlobPatterns = defaultGlobPatterns
         self.rereadsRewrittenFiles = rereadsRewrittenFiles
+        self.readsOnlyEndedLines = readsOnlyEndedLines
         self.parser = statefulParser
     }
 
@@ -478,6 +483,7 @@ public struct LocalJSONLUsageAdapter: UsageAdapter {
             var committedOffset = startOffset
             var committedModel = context.model
             while let line = reader.nextLine() {
+                if readsOnlyEndedLines, !reader.lastLineEnded { break }
                 let record = parser(line, path, pricing, &context)
                 if let record { records.append(record) }
                 if reader.lastLineEnded || record != nil {

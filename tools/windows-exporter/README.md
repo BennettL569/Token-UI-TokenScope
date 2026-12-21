@@ -2,7 +2,7 @@
 
 A small standalone program for computers that can't run TokenScope, such as a Windows PC. It reads
 that machine's local usage logs for Claude Code, Claude Desktop's Cowork sessions, Codex,
-OpenCode, Antigravity, MiniMax Code, Kimi Code and Pi, and writes one TokenScope full-backup file (`tokenscope-backup`, format 1). The Mac app
+OpenCode, Antigravity, MiniMax Code, Kimi Code, Pi and Strix, and writes one TokenScope full-backup file (`tokenscope-backup`, format 1). The Mac app
 imports that file from **Export / Import → Import backup…**. An import only adds records the Mac
 doesn't have yet, so the same machine can be exported and imported again at any time.
 
@@ -20,6 +20,7 @@ End-user instructions (Chinese) are in [README.txt](README.txt), which ships in 
 | MiniMax Code (desktop app and `mcode` CLI) | `%USERPROFILE%\.minimax\v2\sqlite\runtime-state.sqlite` (both share it), or under `MINIMAX_DATA_DIR` if set, plus any `%USERPROFILE%\.minimax-<name>` data folder. Each assistant message with usage is a row of `local_runtime_token_usage`. |
 | Kimi Code (`kimi` CLI and the Kimi desktop app) | `sessions\**\wire.jsonl` under the CLI's `%USERPROFILE%\.kimi-code` (or `KIMI_CODE_HOME`) and the desktop agent's `%APPDATA%\kimi-desktop\daimon-share\daimon\runtime\kimi-code\home`. Each model request is a `usage.record` line; a `kimi fork` copies its parent's lines, which are keyed by content and so count once. |
 | Pi (the `pi` coding agent) | `%USERPROFILE%\.pi\agent\sessions\**\*.jsonl`, one log per session, plus the folders that `PI_CODING_AGENT_SESSION_DIR`, `PI_CODING_AGENT_DIR` (its `sessions`) and the `sessionDir` of Pi's `settings.json` name. Assistant replies, `usage` entries (cache warming, subagents), compaction and branch summaries, and tools' own model calls each count. `/fork` and `/clone` copy their parent's entries, which are keyed by content and so count once. |
+| Strix (the AI penetration-testing agent) | `strix_runs\<run>\strix.log` in the folder each scan was started from: `%USERPROFILE%\strix_runs`, and the `strix_runs` folders of the folders up to two levels below `%USERPROFILE%` (hidden folders, links, `AppData` and `node_modules` are passed over). Give any other folder with `-strix`. Each model request is one `llm_request` line of the scan log (Strix 1.7.0+), keyed by its content, so a run folder copied elsewhere counts once; a line Strix is still writing is left for the next export. |
 
 Claude Desktop's ordinary chats keep no token usage on the device, so there is nothing to export
 for them. The program also runs on macOS and Linux, using those platforms' paths.
@@ -32,7 +33,7 @@ still read.
 ## Keeping it in step with the Mac app
 
 The parsers are ports of `LocalUsageParser` (Claude, Codex, OpenCode), `AntigravityUsageAdapter`,
-`MiniMaxCodeUsageAdapter`, `KimiCodeUsage`, `PiUsage`, `PricingEngine.estimate`, `Dedupe.makeKey`,
+`MiniMaxCodeUsageAdapter`, `KimiCodeUsage`, `PiUsage`, `StrixUsage`, `PricingEngine.estimate`, `Dedupe.makeKey`,
 `CodexDedupeKey` and `CodexFork` (a forked Codex
 session's copy of its parent's turns is skipped). A record exported here must equal what the Mac
 app derives from the same log: same token buckets, model, request id and dedupe key, with the last line of a
@@ -43,7 +44,9 @@ The tests' expected values were produced by TokenScopeCore itself, including the
 timestamps Foundation parses and Swift's number formatting. The port was also checked against the
 Swift adapters on a real Mac's logs: 24,508 records, with every field identical. The Antigravity
 port was checked the same way against the Swift adapter, on the desktop app's and the CLI's
-conversations.
+conversations. The Strix port was checked against `StrixUsageAdapter` on two real scans' logs: 1,673
+records with identical keys, tokens, models, providers and timestamps, and costs equal to the last
+bit or within 1e-15 (Swift computes them in `Decimal`).
 
 Costs use the Mac's pricing table when a `pricing.json` sits next to the program. That file is
 either an array of `UsageBackup.Pricing` rows or a whole TokenScope backup. Without it, TokenScope's

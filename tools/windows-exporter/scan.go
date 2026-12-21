@@ -33,6 +33,7 @@ const (
 	kindKimi    // 8 in the Windows desktop app's saved custom locations
 	kindMiniMax // 9 in the Windows desktop app's saved custom locations
 	kindPi      // 10 in the Windows desktop app's saved custom locations: a Pi sessions folder
+	kindStrix   // 11 in the Windows desktop app's saved custom locations: a Strix run, its strix_runs folder or any folder above
 	// The Windows app saves the sources a user adds with these values: add new kinds at the end.
 )
 
@@ -105,6 +106,12 @@ func commonLocations(home string) []Location {
 	// Pi: every sessions folder its variables and settings.json name, and ~/.pi/agent/sessions.
 	for _, dir := range piSessionDirs(home) {
 		locations = append(locations, Location{"Pi", kindPi, dir})
+	}
+
+	// Strix: the runs of scans started in the home folder or in a folder up to two levels below it.
+	locations = append(locations, Location{"Strix", kindStrix, filepath.Join(home, "strix_runs")})
+	for _, dir := range strixRunsFolders(home) {
+		locations = append(locations, Location{"Strix", kindStrix, dir})
 	}
 
 	return locations
@@ -229,6 +236,17 @@ func collect(locations []Location, opts options) ([]Record, []LocationResult) {
 				var state piState
 				err = errors.Join(err, readLog(file, func(line []byte) {
 					if r, ok := parsePiLine(line, file, opts.account, opts.prices, &state); ok {
+						add(r)
+					}
+				}))
+			}
+		case kindStrix:
+			var files []string
+			files, results[i].Found, err = strixLogs(location.Path, readFiles)
+			for _, file := range files {
+				results[i].Files++
+				err = errors.Join(err, readStrixLog(readLog, file, func(line []byte) {
+					if r, ok := parseStrixLine(line, file, opts.account, opts.prices); ok {
 						add(r)
 					}
 				}))

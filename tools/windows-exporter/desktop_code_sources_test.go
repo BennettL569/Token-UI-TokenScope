@@ -188,7 +188,7 @@ func TestDesktopToolFiltersBeforeFirstUsage(t *testing.T) {
 		t.Fatal(err)
 	}
 	for kind, want := range map[locationKind]SourceType{
-		8: {"Kimi Code", toolKimiCode}, 9: {"MiniMax Code", toolMiniMaxCode}, 10: {"Pi", toolPi}, // persisted source IDs
+		8: {"Kimi Code", toolKimiCode}, 9: {"MiniMax Code", toolMiniMaxCode}, 10: {"Pi", toolPi}, 11: {"Strix", toolStrix}, // persisted source IDs
 	} {
 		if got := state.SourceTypes[kind]; got != want {
 			t.Fatalf("data source choice %d: got %+v, want %+v", kind, got, want)
